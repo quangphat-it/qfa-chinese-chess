@@ -1,5 +1,18 @@
 # Kiểm chứng bản MVP
 
+## Vòng nâng cấp giao diện, hiệu ứng, âm thanh, tour — 2026-11-30 (Asia/Saigon)
+
+Nhánh `feat/ui-motion-audio-tour`. Điều phối: Claude (Opus 5.5). Triển khai: Codex CLI (bàn cờ, quân, responsive, motion; sau đó review + sửa tour), Antigravity CLI (bản đầu của tour/hướng dẫn chưa kiểm chứng vì chế độ headless từ chối lệnh; sau đó review chỉ-đọc phần bàn cờ và cập nhật nội dung ký hiệu). Chi tiết phân quyền, trở ngại và review chéo: [UI_CONTRACT.md](UI_CONTRACT.md). Thiết kế: [UI_DESIGN.md](UI_DESIGN.md).
+
+- Baseline trước khi sửa (`7c25686`): build đạt; `npm test` 42/70 trên checkout Windows CRLF do regex của harness, 70/70 sau khi harness chấp nhận `
+`; acceptance Chrome 24/24.
+- Bản tích hợp `944dcf0`: `npm test` 103/103 (thêm test sự kiện âm thanh, ưu tiên cue, storage bị chặn, voice limit, motion áp lại/hủy/reduced motion, vòng đời tour, khóa bot khi tour/hộp thoại mở, chuyển hộp thoại → tour). `npm run build` đạt.
+- Acceptance (Playwright, `scripts/browser-acceptance.mjs`, thêm 6 kiểm tra tour/Escape/localStorage bị chặn/lưu tắt tiếng/reduced motion): Chrome WASM 30/30, Firefox WASM 30/30, Chrome fallback 29/29, WebKit fallback 29/29 (WebKit Playwright vẫn không chạy pthread dưới COEP trên localhost, như vòng trước).
+- Ảnh trước/sau cùng kích thước 1440×900 và 375×812, các bước tour, video demo: lưu ngoài repo trong thư mục bàn giao của phiên.
+- Lỗi phát hiện qua review chéo và đã sửa: bóng quân bị vô hiệu do token tham chiếu biến cục bộ (xác nhận bằng computed style); khung chiếu cắt qua mặt quân; nhãn ẩn trên mobile vẫn giữ bề rộng; thẻ tour che bàn cờ ở 360×640; bộ đếm bước sai khi mục tiêu bị ẩn giữa chừng; giá trị storage rỗng vẫn bật lời chào; mất focus khi phần tử mở bị ẩn.
+
+Chưa kiểm chứng: thiết bị thật (cảm ứng, Safari iOS/macOS, hiệu năng máy yếu), âm thanh nghe thực tế (chỉ kiểm chứng logic phát và lỗi qua test; trình duyệt headless không phát ra loa), preview công khai (không có quy trình preview riêng; production chưa cập nhật theo yêu cầu).
+
 ## Vòng tiếp quản bằng Claude CLI — 2026-11-29 (Asia/Saigon)
 
 Mô hình thực hiện: Claude điều phối, ba agent con chạy song song với file tách biệt (luật: `src/rules.js` + test; engine: `src/engine-*.js`, `public/engine/bridge.js`, tài liệu engine + test; giao diện: `src/app.js`, `src/style.css`, `index.html` + test), sau đó một agent review độc lập chỉ đọc. Điều phối viên tự chạy test, build và kiểm thử trình duyệt; mọi commit do điều phối viên tạo sau khi review diff.
