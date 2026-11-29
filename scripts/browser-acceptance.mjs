@@ -18,7 +18,8 @@ async function openPage(options = {}) {
   const page = await context.newPage();
   page.errors = [];
   page.on('pageerror', e => page.errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') page.errors.push(m.text()); });
+  // The chatgpt.site host sets a Cloudflare bot cookie that Firefox rejects; that log is not an app error.
+  page.on('console', m => { if (m.type() === 'error' && !/Cookie “__cf_bm”/.test(m.text())) page.errors.push(m.text()); });
   await page.goto(base);
   await page.waitForSelector('.square');
   return page;
