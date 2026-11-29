@@ -2,7 +2,11 @@
 importScripts('./stockfish.js');
 self.onmessage = async ({ data }) => {
   try {
-    const engine = await Stockfish({ locateFile: path => new URL(path, self.location.href).href });
+    const engine = await Stockfish({
+      locateFile: path => new URL(path, self.location.href).href,
+      // Inside a worker Emscripten cannot infer its own URL, so pthread workers would get undefined.
+      mainScriptUrlOrBlob: new URL('./stockfish.js', self.location.href).href,
+    });
     let pv = [], score = null;
     engine.addMessageListener(line => {
       if (line === 'ucciok') {
