@@ -1,0 +1,332 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+import * as rules from '../src/rules.js';
+
+// Run the actual controller with browser and engine boundaries replaced. Search
+// intentionally ignores cancellation so these tests exercise late-reply guards.
+async function controller({ importMeta = {} } = {}) {
+  const calls = [], listeners = {}, focused = [];
+  const app = { innerHTML: '', addEventListener(name, callback) { listeners[name] = callback; }, contains: el => Boolean(el?.inApp) };
+  const fenInput = { id: 'fen', value: '', focus() { focused.push('#fen'); } };
+  // Mirror the browser: a selector only matches if the rendered markup has it.
+  const attribute = selector => selector.startsWith('#') ? `id="${selector.slice(1)}"` : selector.slice(1, -1);
+  const document = { activeElement: null, querySelector(selector) {
+    if (selector === '#app') return app;
+    if (selector === '#fen') return fenInput;
+    return app.innerHTML.includes(attribute(selector)) ? { focus() { focused.push(selector); } } : null;
+  } };
+  class FakeEngine {
+    label = 'Test engine';
+    stopCount = 0;
+    stop() { this.stopCount++; }
+    search(request) { return new Promise((resolve, reject) => calls.push({ request, resolve, reject })); }
+  }
+  const context = vm.createContext({
+    ...rules, EngineClient: FakeEngine, importMeta, document,
+    window: { addEventListener() {} }, navigator: {},
+  });
+  const source = (await readFile(new URL('../src/app.js', import.meta.url), 'utf8')).replace(/^import .*;\n/gm, '').replace(/import\.meta/g, 'importMeta');
+  vm.runInContext(source + `\nglobalThis.controller = { engine, chooseSquare, handleAction, snapshot: () => ({ fen: toFen(state), moves: history.map(h => h.move), player, editing, thinking, requestId, error, fenError, fenText, stops: engine.stopCount }) };`, context);
+  return { app, fenInput, calls, document, focused, ...context.controller,
+    clickSide(side) { listeners.click({ target: { closest(selector) { return selector === '[data-side]' ? { dataset: { side } } : null; } } }); },
+    change(id, value) { listeners.change({ target: { id, value } }); },
+    typeFen(value) { fenInput.value = value; listeners.input({ target: fenInput }); },
+    toggleFenBox(open) { listeners.toggle({ target: { open, classList: { contains: name => name === 'fen-box' } } }); },
+  };
+}
+const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
+const reply = call => {
+  let state = rules.parseFen(call.request.fen);
+  for (const move of call.request.moves) state = rules.applyMove(state, move);
+  call.resolve({ bestmove: rules.legalMoves(state)[0], requestId: call.request.requestId });
+};
+
+test('undo during bot search restores player turn and ignores a late reply', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36); // a3a4
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.snapshot().thinking, true);
+  await ui.handleAction('undo');
+  assert.equal(ui.snapshot().fen, rules.INITIAL_FEN);
+  assert.equal(ui.snapshot().thinking, false);
+  reply(ui.calls[0]); await settle();
+  assert.equal(ui.snapshot().moves.length, 0);
+  assert.equal(ui.snapshot().fen, rules.INITIAL_FEN);
+});
+
+test('player Black makes the engine play Red first', async () => {
+  const ui = await controller();
+  ui.clickSide('b');
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.calls[0].request.fen, rules.INITIAL_FEN);
+  assert.equal(ui.snapshot().player, 'b');
+  reply(ui.calls[0]); await settle();
+  assert.equal(rules.parseFen(ui.snapshot().fen).turn, 'b');
+  assert.equal(ui.snapshot().thinking, false);
+  assert.equal(ui.snapshot().moves.length, 1);
+});
+
+test('training turn is independent of player side and imported FEN starts the correct bot', async () => {
+  const ui = await controller();
+  ui.fenInput.value = rules.INITIAL_FEN.replace(' w ', ' b ');
+  await ui.handleAction('import');
+  assert.equal(ui.snapshot().editing, true);
+  assert.equal(ui.calls.length, 0);
+  await ui.handleAction('start-practice');
+  assert.equal(ui.snapshot().player, 'r');
+  assert.equal(ui.calls.length, 1);
+  assert.equal(rules.parseFen(ui.calls[0].request.fen).turn, 'b');
+  reply(ui.calls[0]); await settle();
+  assert.equal(rules.parseFen(ui.snapshot().fen).turn, 'r');
+});
+
+test('invalid FEN preserves input and the running bot search', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  const before = ui.snapshot();
+  ui.fenInput.value = 'invalid <FEN>';
+  await ui.handleAction('import');
+  assert.equal(ui.snapshot().fen, before.fen);
+  assert.equal(ui.snapshot().requestId, before.requestId);
+  assert.equal(ui.snapshot().thinking, true);
+  assert.equal(ui.snapshot().error, '');
+  assert.equal(ui.snapshot().fenText, 'invalid <FEN>');
+  assert.match(ui.app.innerHTML, /invalid &lt;FEN&gt;/);
+  assert.match(ui.app.innerHTML, /FEN không hợp lệ/);
+  reply(ui.calls[0]); await settle();
+  assert.equal(ui.snapshot().moves.length, 2);
+  assert.equal(ui.snapshot().thinking, false);
+});
+
+test('valid FEN import cancels a pending bot and ignores its late result', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  ui.fenInput.value = rules.INITIAL_FEN;
+  await ui.handleAction('import');
+  assert.equal(ui.snapshot().editing, true);
+  assert.equal(ui.snapshot().thinking, false);
+  reply(ui.calls[0]); await settle();
+  assert.equal(ui.snapshot().moves.length, 1);
+  assert.equal(ui.snapshot().editing, true);
+});
+
+test('engine failure can be retried with a fresh request ID', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  ui.calls[0].reject(new Error('Offline')); await settle();
+  assert.equal(ui.snapshot().thinking, false);
+  assert.match(ui.app.innerHTML, /Offline/);
+  await ui.handleAction('retry');
+  assert.equal(ui.calls.length, 2);
+  assert.ok(ui.calls[1].request.requestId > ui.calls[0].request.requestId);
+  reply(ui.calls[1]); await settle();
+  assert.equal(ui.snapshot().error, '');
+  assert.equal(ui.snapshot().moves.length, 2);
+});
+
+const MATED = '3k5/9/9/9/4rr3/9/9/9/9/4K4 w - - 0 1';
+const STALEMATED = '3k5/9/9/9/5r3/9/9/4p4/9/4K4 w - - 0 1';
+const practice = async (ui, fen) => { ui.fenInput.value = fen; await ui.handleAction('import'); await ui.handleAction('start-practice'); };
+const fenBox = html => html.match(/<details class="fen-box"[^>]*>/)[0];
+const fenValue = html => html.match(/<textarea id="fen"[^>]*>([^<]*)<\/textarea>/)[1];
+
+test('unsaved FEN text and open FEN box survive a bot move re-render', async () => {
+  const ui = await controller();
+  ui.toggleFenBox(true);
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  ui.typeFen('3k5/9 typing');
+  reply(ui.calls[0]); await settle();
+  assert.equal(ui.snapshot().moves.length, 2);
+  assert.equal(fenValue(ui.app.innerHTML), '3k5/9 typing');
+  assert.match(fenBox(ui.app.innerHTML), / open/);
+});
+
+test('untouched FEN box follows the current position and stays closed', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  reply(ui.calls[0]); await settle();
+  assert.equal(fenValue(ui.app.innerHTML), ui.snapshot().fen);
+  assert.doesNotMatch(fenBox(ui.app.innerHTML), / open/);
+});
+
+test('invalid import keeps the FEN text and open box through later renders', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  ui.fenInput.value = 'bad'; await ui.handleAction('import');
+  reply(ui.calls[0]); await settle();
+  assert.equal(fenValue(ui.app.innerHTML), 'bad');
+  assert.match(fenBox(ui.app.innerHTML), / open/);
+});
+
+test('focus returns to the equivalent control after a re-render', async () => {
+  const ui = await controller();
+  ui.document.activeElement = { inApp: true, dataset: { square: '27' } };
+  ui.chooseSquare(27);
+  assert.equal(ui.focused.at(-1), '[data-square="27"]');
+  ui.document.activeElement = { inApp: true, dataset: {}, id: 'budget' };
+  ui.change('budget', '1500');
+  assert.equal(ui.focused.at(-1), '#budget');
+  ui.document.activeElement = { inApp: true, dataset: { action: 'flip' } };
+  await ui.handleAction('flip');
+  assert.equal(ui.focused.at(-1), '[data-action="flip"]');
+});
+
+test('typing in the FEN box keeps focus and caret through a bot re-render', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  ui.typeFen('abc');
+  Object.assign(ui.fenInput, { inApp: true, dataset: {}, selectionStart: 2, selectionEnd: 2, scrollTop: 0 });
+  ui.document.activeElement = ui.fenInput;
+  reply(ui.calls[0]); await settle();
+  assert.equal(ui.focused.at(-1), '#fen');
+  assert.equal(ui.fenInput.selectionStart, 2);
+});
+
+test('focus outside the app is left alone', async () => {
+  const ui = await controller();
+  ui.document.activeElement = { inApp: false, dataset: { square: '27' } };
+  ui.chooseSquare(27);
+  assert.equal(ui.focused.length, 0);
+});
+
+test('engine licence links honour the deploy base path', async () => {
+  assert.match((await controller()).app.innerHTML, /href="\/engine\/Copying\.txt"/);
+  const ui = await controller({ importMeta: { env: { BASE_URL: '/xiangqi/' } } });
+  assert.match(ui.app.innerHTML, /href="\/xiangqi\/engine\/Copying\.txt"/);
+  assert.match(ui.app.innerHTML, /href="\/xiangqi\/engine\/SOURCE\.md"/);
+});
+
+test('checkmate and no-legal-move positions show winner and reason without asking the engine', async () => {
+  const ui = await controller();
+  await practice(ui, MATED);
+  assert.equal(ui.calls.length, 0);
+  assert.match(ui.app.innerHTML, /Đen thắng\.<\/strong> Chiếu hết\./);
+  await practice(ui, STALEMATED);
+  assert.equal(ui.calls.length, 0);
+  assert.match(ui.app.innerHTML, /Đen thắng\.<\/strong>[^<]*không còn nước hợp lệ/);
+});
+
+test('undo back to a root where the bot moves first restores it and lets the bot replay', async () => {
+  const ui = await controller();
+  const root = rules.INITIAL_FEN.replace(' w ', ' b ');
+  await practice(ui, root);
+  reply(ui.calls[0]); await settle();
+  const afterBot = ui.snapshot().fen;
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.equal(ui.snapshot().thinking, true);
+  await ui.handleAction('undo');
+  assert.equal(ui.snapshot().fen, afterBot);
+  assert.equal(ui.snapshot().moves.length, 1);
+  assert.equal(ui.snapshot().thinking, false);
+  reply(ui.calls[1]); await settle();
+  assert.equal(ui.snapshot().fen, afterBot);
+  await ui.handleAction('undo');
+  assert.equal(ui.snapshot().fen, root);
+  assert.equal(ui.snapshot().moves.length, 0);
+  assert.equal(ui.snapshot().thinking, true);
+  assert.equal(ui.calls.at(-1).request.fen, root);
+  assert.equal(ui.calls.at(-1).request.moves.length, 0);
+});
+
+for (const [name, interrupt] of [
+  ['reset', ui => ui.handleAction('reset')],
+  ['new game', ui => ui.handleAction('new')],
+  ['side change', ui => ui.clickSide('b')],
+  ['budget change', ui => ui.change('budget', '3000')],
+  ['entering setup', ui => ui.handleAction('edit')],
+]) test(`${name} during bot search stops it and ignores the late reply`, async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  const stale = ui.calls[0], stops = ui.snapshot().stops;
+  await interrupt(ui);
+  assert.ok(ui.snapshot().stops > stops);
+  const fen = ui.snapshot().fen, moves = ui.snapshot().moves.length, restarted = ui.calls.length > 1;
+  reply(stale); await settle();
+  assert.equal(ui.snapshot().fen, fen);
+  assert.equal(ui.snapshot().moves.length, moves);
+  assert.equal(ui.snapshot().thinking, restarted);
+  if (!restarted) assert.doesNotMatch(ui.app.innerHTML, /Đang tính/);
+});
+
+test('a reply carrying the wrong request ID becomes a retryable error instead of a stuck search', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  ui.calls[0].resolve({ bestmove: 'a6a5', requestId: -1 }); await settle();
+  assert.equal(ui.snapshot().thinking, false);
+  assert.notEqual(ui.snapshot().error, '');
+  assert.equal(ui.snapshot().moves.length, 1);
+  assert.match(ui.app.innerHTML, /data-action="retry"/);
+});
+
+test('engine load failure shows the Vietnamese explanation before the technical detail', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  ui.engine.lastWarning = 'Không tải được Fairy-Stockfish. Chọn thử lại để dùng bot JavaScript cơ bản.';
+  ui.calls[0].reject(new TypeError('Failed to fetch')); await settle();
+  const html = ui.app.innerHTML;
+  assert.match(ui.snapshot().error, /Không tải được Fairy-Stockfish/);
+  assert.doesNotMatch(ui.snapshot().error, /Failed to fetch/);
+  assert.ok(html.indexOf('Không tải được Fairy-Stockfish') < html.indexOf('Failed to fetch'));
+});
+
+test('invalid setup reports validation errors and does not start the bot', async () => {
+  const ui = await controller();
+  await ui.handleAction('edit');
+  await ui.handleAction('clear');
+  await ui.handleAction('start-practice');
+  assert.equal(ui.snapshot().editing, true);
+  assert.equal(ui.calls.length, 0);
+  assert.notEqual(ui.snapshot().error, '');
+  assert.match(ui.app.innerHTML, /class="status error" role="alert"/);
+});
+
+test('setup side-to-move and player side are chosen independently', async () => {
+  const ui = await controller();
+  await ui.handleAction('edit');
+  ui.change('turn', 'b');
+  ui.clickSide('b');
+  assert.equal(ui.calls.length, 0);
+  await ui.handleAction('start-practice');
+  assert.equal(ui.snapshot().player, 'b');
+  assert.equal(rules.parseFen(ui.snapshot().fen).turn, 'b');
+  assert.equal(ui.calls.length, 0);
+  assert.equal(ui.snapshot().thinking, false);
+});
+
+test('bot time budget uses a Vietnamese decimal comma', async () => {
+  const ui = await controller();
+  assert.match(ui.app.innerHTML, /0,5 giây \/ nước/);
+  ui.change('budget', '1500');
+  assert.match(ui.app.innerHTML, /1,5 giây \/ nước/);
+});
+
+test('entering setup keeps unsaved invalid FEN text and its error', async () => {
+  const ui = await controller();
+  ui.fenInput.value = 'bad <fen>'; await ui.handleAction('import');
+  await ui.handleAction('edit');
+  assert.equal(ui.snapshot().editing, true);
+  assert.equal(ui.snapshot().fenText, 'bad <fen>');
+  assert.match(ui.snapshot().fenError, /FEN không hợp lệ/);
+  assert.equal(fenValue(ui.app.innerHTML), 'bad &lt;fen&gt;');
+});
+
+const historyRows = html => [...html.matchAll(/<li><span>([^<]*)<\/span><code>([^<]*)<\/code><code>([^<]*)<\/code><\/li>/g)].map(m => m.slice(1));
+
+test('history numbers from the root fullmove and puts a first Black move in the Black column', async () => {
+  const ui = await controller();
+  await practice(ui, rules.INITIAL_FEN.replace(' w - - 0 1', ' b - - 0 7'));
+  reply(ui.calls[0]); await settle();
+  const black = ui.snapshot().moves[0];
+  assert.deepEqual(historyRows(ui.app.innerHTML), [['7.', '…', black]]);
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.deepEqual(historyRows(ui.app.innerHTML), [['7.', '…', black], ['8.', 'a3a4', '—']]);
+});
+
+test('history from a Red-to-move root pairs moves from move 1', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  reply(ui.calls[0]); await settle();
+  assert.deepEqual(historyRows(ui.app.innerHTML), [['1.', 'a3a4', ui.snapshot().moves[1]]]);
+});

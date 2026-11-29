@@ -1,0 +1,74 @@
+# Kiểm chứng bản MVP
+
+## Vòng tiếp quản bằng Claude CLI — 2026-11-29 (Asia/Saigon)
+
+Mô hình thực hiện: Claude điều phối, ba agent con chạy song song với file tách biệt (luật: `src/rules.js` + test; engine: `src/engine-*.js`, `public/engine/bridge.js`, tài liệu engine + test; giao diện: `src/app.js`, `src/style.css`, `index.html` + test), sau đó một agent review độc lập chỉ đọc. Điều phối viên tự chạy test, build và kiểm thử trình duyệt; mọi commit do điều phối viên tạo sau khi review diff.
+
+Nguồn: gói ZIP bàn giao (tương ứng commit `f54b82c`, chưa từng có trên origin), nhập nguyên trạng ở commit đầu của nhánh `feat/cli-takeover-mvp` trên nền `3000ebd` (origin chỉ có LICENSE; LICENSE trong ZIP chỉ khác ký tự xuống dòng).
+
+### Lệnh tái kiểm thử
+
+```sh
+npm ci
+npm test                       # 70 kiểm thử Node
+npm run build
+npx vite preview --port 4173   # có COOP/COEP → Fairy-Stockfish WASM
+python -m http.server 4174 -d dist   # không header → bot JavaScript cơ bản
+npm i --no-save playwright@1   # không ghi vào package.json; dùng Chrome đã cài
+node scripts/browser-acceptance.mjs http://localhost:4173/
+node scripts/browser-acceptance.mjs http://localhost:4174/ --fallback
+npx playwright install firefox webkit   # tùy chọn: chạy lại với BROWSER=firefox hoặc BROWSER=webkit
+```
+
+### Kết quả
+
+- `npm ci` đạt; `npm test` 70/70 đạt (luật, engine gồm binary WASM thật trong Node, controller giao diện qua DOM giả lập); `npm run build` đạt.
+- Perft khai cuộc 44 / 1.920 / 79.666 (độ sâu 1/2/3) đạt.
+- Trình duyệt thật (Playwright): Chrome và Firefox đạt 24/24 trên host có cô lập (WASM) và 23/23 trên host không header (fallback); WebKit đạt 23/23 trên fallback. Bao gồm: nhãn engine theo isolation; bot đáp nước; bốn tổ hợp người chơi Đỏ/Đen × lượt đầu Đỏ/Đen trong luyện thế; cầm Đen ở ván chuẩn; đi lại / về thế đầu / ván mới / vào xếp thế / đổi bên khi bot đang tính (không áp dụng kết quả cũ, không treo lượt); FEN sai giữ chuỗi và không ngắt bot, chuỗi đang gõ không mất khi bot đi, FEN đúng hủy lượt cũ; chiếu hết và hết nước không bị chiếu hiển thị bên thắng và lý do, đi lại khôi phục ván; chặn `stockfish.wasm` → thông báo tiếng Việt, "Thử lại" dùng bot cơ bản; màn hình 360px cảm ứng không cuộn ngang; focus bàn phím giữ sau khi render; tệp giấy phép/mã nguồn engine trả 200.
+- Thời gian (máy phát triển, localhost): tải trang ~0,8–0,9 s; Fairy-Stockfish đáp ~1,25 s cho ngân sách 0,5 s (khởi tạo worker mới mỗi lượt); bot JavaScript bám sát ngân sách. Chưa đo trên mạng thật hay điện thoại thật.
+
+### Lỗi tìm thấy và đã sửa
+
+| Mức | Lỗi | Sửa |
+| --- | --- | --- |
+| Nghiêm trọng | Fairy-Stockfish WASM không chạy trong mọi trình duyệt: trong worker, Emscripten không suy ra URL script nên pthread nhận `undefined` (`createObjectURL` lỗi). Test Node vẫn đạt. | `bridge.js` truyền `mainScriptUrlOrBlob`; binary GPL giữ nguyên. |
+| Trung bình | Bridge luôn trả `score: null` (UCCI in `score 35`, không có `cp`); pv/score có thể lấy từ hai dòng khác nhau; `bestmove (none)` bị coi là nước đi. | Phân tích dòng `info` cuối cùng hợp lệ; `(none)`/`0000` → không có nước, client báo lỗi. |
+| Trung bình | Watchdog dùng `timeMs` chưa chặn; thông báo lỗi engine là tiếng Anh thô và cảnh báo không phân biệt lỗi tải với bất đồng luật. | Chặn 25–10000 ms; hiển thị `lastWarning` tiếng Việt, chi tiết kỹ thuật ở dòng phụ. |
+| Trung bình | Chuỗi FEN đang gõ bị xóa và hộp FEN đóng lại mỗi lần render (ví dụ khi bot đi). | Giữ chuỗi và trạng thái mở. |
+| Trung bình | Mất focus bàn phím sau mỗi thao tác. | Khôi phục focus vào phần tử tương ứng. |
+| Trung bình | Link giấy phép GPL / mã nguồn engine bị ẩn trên màn hình hẹp. | Bỏ quy tắc ẩn, cho xuống dòng. |
+| Thấp | Thế hai Tướng lộ mặt chỉ báo "bên không đến lượt đang bị chiếu"; lỗi vượt số quân dùng mã Latin (`R`); FEN 3 trường bị từ chối sai lý do; bộ đếm `0x10`, `1e2` được chấp nhận. | Thông báo riêng, tên quân tiếng Việt, kiểm tra bộ đếm chặt. |
+| Thấp | Lượt "Đang tính" có thể treo nếu phản hồi sai requestId; kết quả hết nước không nêu bên thua; nhãn "0.5 giây"; link footer tuyệt đối; favicon 404. | Sửa tương ứng. |
+| Thấp | (Review độc lập) Vào tab xếp thế làm mất chuỗi FEN sai đang giữ; lịch sử đặt nước Đen đầu tiên vào cột Đỏ và luôn đánh số từ 1. | Giữ chuỗi; ô Đỏ hiển thị "…", đánh số từ fullmove của thế gốc. |
+| Trung bình | (Kiểm thử WebKit) Khi worker pthread của engine bị chặn, người dùng chờ 20 giây mới thấy lỗi. | Bắt tay `ready` từ bridge; hạn khởi động 10 giây, sau đó hạn tìm kiếm = thời gian + 5 giây. |
+
+### Quyết định của điều phối viên (để chủ dự án xem lại)
+
+- Đặt tên nhánh tiếp quản `feat/cli-takeover-mvp` thay vì tái dùng `feat/agent-training-mvp`, vì commit `f54b82c` của nhánh cũ không có trên origin.
+- Giữ `.openai/hosting.json` từ gói bàn giao (cấu hình bản riêng tư hiện có), không đổi.
+- Script trình duyệt nằm trong `scripts/`, không thêm Playwright vào `devDependencies` và không chạy trong CI để không đổi dependency/CI khi chưa cần.
+- Không triển khai bản công khai mới; bản riêng tư chatgpt.site cần chủ dự án cập nhật từ `dist/` của nhánh này. Không thử được bản đó vì yêu cầu đăng nhập.
+- Không đổi bố cục, tên mức bot hay lựa chọn mang tính sở thích.
+- Không chuyển Fairy-Stockfish sang chạy trên main thread để né lỗi WebKit: bằng chứng chỉ từ WebKit của Playwright trên Windows và lỗi không ổn định; thiết kế lại sẽ đổi cơ chế hủy bằng terminate. Chọn phát hiện lỗi nhanh và giữ fallback.
+
+### Giấy phép và mã nguồn engine
+
+Agent engine đối chiếu: `stockfish.js`, `stockfish.wasm`, `stockfish.worker.js`, `uci.js`, `AUTHORS`, `Copying.txt`, `package.json` trùng byte với gói npm `fairy-stockfish-nnue.wasm@1.1.12` (integrity khớp `docs/ENGINE.md`); `gitHead` của gói là `b2e693ef`. Archive mã nguồn trùng byte với archive GitHub của commit đó (sha256 `5c10e408…1bea`), repo không dùng submodule, có đủ mã C++ engine. Lệnh build trong `SOURCE.md` đã sửa thành lệnh phát hành thật của upstream (`embedded_nnue=no`). Chưa tái tạo binary trùng byte từ mã nguồn.
+
+### Khoảng trống và giới hạn còn lại
+
+- WebKit của Playwright trên Windows (không phải Safari thật) chặn worker pthread lồng nhau của Fairy-Stockfish theo COEP, không ổn định nhưng 4/4 lần trong luồng thật; tái hiện được với worker con tối giản. Đã thêm bắt tay khởi động: engine không sẵn sàng sau 10 giây → thông báo tiếng Việt, "Thử lại" dùng bot cơ bản (đã xác minh trên WebKit, trước đây phải chờ 20 giây). Safari thật trên macOS/iOS chưa kiểm chứng.
+- Chưa thử trên điện thoại thật, mạng chậm, hay host thật ngoài localhost; header COOP/COEP phụ thuộc nhà cung cấp host (`_headers`).
+- Hủy lượt Fairy-Stockfish đúng lúc đang tải có thể để lại lỗi console `importScripts` từ worker phụ của engine; không ảnh hưởng người dùng trong các lần thử.
+- Sau khi nạp FEN sai, ô FEN tiếp tục hiển thị chuỗi đã gõ (kể cả khi bấm "Sao chép") cho đến khi nạp đúng hoặc bắt đầu ván/thế mới — chủ ý giữ chuỗi nhập.
+- Chưa phân xử lặp thế, chiếu dai, đuổi dai và hòa theo số nước của luật thi đấu. Không dùng bản này làm trọng tài giải đấu.
+- Chưa đo sức chơi; không gán Elo. Gợi ý/PV trên giao diện thuộc giai đoạn 2.
+- Kết quả trên là bằng chứng kỹ thuật, không thay cho nghiệm thu của chủ dự án.
+
+## Vòng MVP ban đầu (phiên ChatGPT, 2026-11-29)
+
+- `npm test`: 31 kiểm thử đạt; perft 44 / 1.920 / 79.666; `npm run build` đạt.
+- Kiểm thử controller qua DOM/engine giả lập; review lifecycle requestId và terminate worker.
+- `sites-preview` lỗi `preview relay unavailable`, nên chưa kiểm thử trình duyệt thật ở vòng này.
+
+Không có thay đổi nào được ghi vào sổ tay tham khảo.
