@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   TOUR_KEY,
+  createTour,
   tourTransition,
   tourStepProgress,
   computeTourPlacement,
@@ -107,11 +108,12 @@ test('computeTourPlacement never overflows a 360 px screen', () => {
     { left: 12, top: 560, right: 348, bottom: 616, width: 336, height: 56 },
   ];
   for (const targetRect of cases) {
-    const { card } = computeTourPlacement({ targetRect, cardSize: { width: 360, height: 190 }, viewport });
+    const { card, spot } = computeTourPlacement({ targetRect, cardSize: { width: 360, height: 190 }, viewport });
     assert.ok(card.left >= 12, `left ${card.left} inside margin`);
     assert.ok(card.left + card.width <= viewport.width - 12, `right ${card.left + card.width} inside 360 px`);
     assert.ok(card.top >= 12, `top ${card.top} inside margin`);
-    assert.ok(card.top + 190 <= viewport.height - 12, `bottom ${card.top + 190} inside viewport`);
+    assert.ok(card.top + card.height <= viewport.height - 12, `bottom ${card.top + card.height} inside viewport`);
+    assert.equal(overlaps(card, spot), false);
   }
 });
 
@@ -128,12 +130,47 @@ test('computeScrollDelta skips scrolling when target and card already fit, scrol
   assert.ok(computeScrollDelta({ targetRect: aboveFold, cardSize: { width: 351, height: 180 }, viewport: mobile }) < 0);
 });
 
+test('a tall board on a 360 px screen leaves room for a compact card without overlap', () => {
+  const targetRect = { left: 12, top: 18, right: 348, bottom: 398, width: 336, height: 380 };
+  const cardSize = { width: 336, height: 252 };
+  const viewport = { width: 360, height: 640 };
+  const { spot, card } = computeTourPlacement({ targetRect, cardSize, viewport });
+
+  assert.equal(card.height, 210);
+  assert.equal(card.top + card.height, viewport.height - 12);
+  assert.equal(overlaps(card, spot), false);
+});
+
+test('scroll makes room for the card when a tall target cannot fully fit beside it', () => {
+  const targetRect = { left: 12, top: 18, right: 348, bottom: 398, width: 336, height: 380 };
+  const cardSize = { width: 336, height: 184 };
+  const viewport = { width: 360, height: 568 };
+  const delta = computeScrollDelta({ targetRect, cardSize, viewport });
+  const scrolledTarget = { ...targetRect, top: targetRect.top - delta, bottom: targetRect.bottom - delta };
+  const { spot, card } = computeTourPlacement({ targetRect: scrolledTarget, cardSize, viewport });
+
+  assert.equal(card.height, cardSize.height);
+  assert.equal(overlaps(card, spot), false);
+  assert.ok(scrolledTarget.bottom > 0);
+});
+
 test('TOUR_KEY and storage memory fallback prevent re-showing when localStorage throws', () => {
   assert.equal(TOUR_KEY, 'qfa.tour:v1');
   const storage = createStorage(() => { throw new DOMException('blocked', 'SecurityError'); });
-  assert.equal(!storage.get(TOUR_KEY), true);
+  const tour = createTour({ document: {}, storage });
+  assert.equal(tour.shouldAutoStart(), true);
   storage.set(TOUR_KEY, 'skipped');
-  assert.equal(!storage.get(TOUR_KEY), false);
+  assert.equal(tour.shouldAutoStart(), false);
+});
+
+test('only absent storage opens the welcome automatically', () => {
+  const storage = createStorage(() => null);
+  const tour = createTour({ document: {}, storage });
+  assert.equal(tour.shouldAutoStart(), true);
+  for (const value of ['', 'completed', 'skipped']) {
+    storage.set(TOUR_KEY, value);
+    assert.equal(tour.shouldAutoStart(), false, JSON.stringify(value));
+  }
 });
 
 test('guide copy covers all 6 tour targets and quick guide sections', () => {
