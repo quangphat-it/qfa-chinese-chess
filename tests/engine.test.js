@@ -88,20 +88,24 @@ test('real WASM accepts initial FEN plus history and searches for Black', () => 
 
 const BRIDGE_SOURCE = readFileSync(new URL('../public/engine/bridge.js', import.meta.url), 'utf8');
 
-/** Runs the real bridge.js worker script against a scripted fake engine and returns its single reply. */
+/** Runs the real bridge.js worker script against a scripted fake engine; resolves with its final reply and the ordered event log. */
 function runBridge(searchLines, request = { fen: INITIAL_FEN, moves: [], timeMs: 50, allowed: ['b0c2', 'h2e2', 'b1f1'], requestId: 7 }) {
   return new Promise((resolve) => {
     const sent = [];
+    const events = [];
     const engine = {
       listener: null,
       addMessageListener(listener) { this.listener = listener; },
       postMessage(command) {
-        sent.push(command);
+        sent.push(command); events.push(`engine<-${command}`);
         const reply = command === 'ucci' ? ['ucciok'] : command === 'isready' ? ['readyok'] : command.startsWith('go ') ? searchLines : [];
         queueMicrotask(() => reply.forEach(line => this.listener(line)));
       },
     };
-    const self = { location: { href: 'http://localhost/engine/bridge.js' }, postMessage: data => resolve({ data: structuredClone(data), sent }) };
+    const self = { location: { href: 'http://localhost/engine/bridge.js' }, postMessage(data) {
+      events.push(data.ready ? `ready ${data.requestId}` : 'result');
+      if (!data.ready) resolve({ data: structuredClone(data), sent, events });
+    } };
     vm.runInNewContext(BRIDGE_SOURCE, { self, URL, importScripts() {}, Stockfish: async () => engine });
     self.onmessage({ data: request });
   });
@@ -149,19 +153,29 @@ test('bridge sends root FEN, full history and searchmoves restricted to the allo
     `position fen ${INITIAL_FEN} moves a3a4`, 'go movetime 80 searchmoves a6a5 c6c5']);
 });
 
+test('bridge posts the ready handshake after readyok and before go', async () => {
+  const { events } = await runBridge(['bestmove h2e2'], { fen: INITIAL_FEN, moves: [], timeMs: 50, allowed: ['h2e2'], requestId: 4 });
+  const ready = events.indexOf('ready 4');
+  assert.ok(ready > events.indexOf('engine<-isready'), events.join(', '));
+  assert.ok(ready < events.findIndex(event => event.startsWith('engine<-go ')), events.join(', '));
+  assert.equal(events.filter(event => event.startsWith('ready')).length, 1);
+});
+
 test('real WASM through bridge.js: options accepted, numeric score, script URLs passed to Emscripten', () => {
   const script = `global.fetch=undefined;
     const vm=require('vm'),fs=require('fs'),real=require('./public/engine/stockfish.js');
-    const lines=[];let options;
+    const lines=[];let options,ready=false;
     const self={location:{href:'http://localhost/engine/bridge.js'},postMessage(data){
-      console.log(JSON.stringify({data,options:{script:options.mainScriptUrlOrBlob,wasm:options.locateFile('stockfish.wasm')},lines}));process.exit(0)}};
+      if(data.ready){ready=data.requestId===9;return}
+      console.log(JSON.stringify({data,ready,options:{script:options.mainScriptUrlOrBlob,wasm:options.locateFile('stockfish.wasm')},lines}));process.exit(0)}};
     const Stockfish=async opts=>{options=opts;const e=await real();e.addMessageListener(l=>lines.push(l));return e};
     vm.runInNewContext(fs.readFileSync('./public/engine/bridge.js','utf8'),{self,URL,importScripts(){},Stockfish});
     self.onmessage({data:{fen:${JSON.stringify(INITIAL_FEN)},moves:[],timeMs:100,allowed:['h2e2','b0c2'],requestId:9}});
     setTimeout(()=>process.exit(2),10000);`;
   const result = spawnSync(process.execPath, ['-e', script], { cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 15000 });
   assert.equal(result.status, 0, result.stderr);
-  const { data, options, lines } = JSON.parse(result.stdout.trim().split('\n').pop());
+  const { data, ready, options, lines } = JSON.parse(result.stdout.trim().split('\n').pop());
+  assert.equal(ready, true);
   assert.ok(['h2e2', 'b0c2'].includes(data.bestmove));
   assert.equal(data.requestId, 9);
   assert.equal(data.pv[0], data.bestmove);
@@ -181,6 +195,64 @@ test('watchdog uses the clamped budget, so huge timeMs cannot disable it', async
   await Promise.resolve();
   assert.match(outcome, /quá thời gian/);
   client.stop();
+});
+
+function wasmClient() {
+  const workers = [];
+  const client = new EngineClient({ isolated: true, workerFactory() {
+    const worker = { terminate() { this.terminated = true; }, postMessage() {} };
+    workers.push(worker); return worker;
+  } });
+  return { client, workers };
+}
+
+function track(promise) {
+  const box = { outcome: 'pending' };
+  promise.then(() => { box.outcome = 'resolved'; }, error => { box.outcome = error.message; });
+  return box;
+}
+
+test('WASM start-up that never sends ready fails fast with the load warning', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client, workers } = wasmClient();
+  const box = track(client.search({ fen: INITIAL_FEN, moves: [], timeMs: 3000, requestId: 1 }));
+  workers[0].onmessage({ data: { ready: true, requestId: 0 } });
+  t.mock.timers.tick(9999);
+  await Promise.resolve();
+  assert.equal(box.outcome, 'pending');
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  assert.notEqual(box.outcome, 'pending');
+  assert.equal(workers[0].terminated, true);
+  assert.equal(client.label, 'Bot cơ bản · JavaScript');
+  assert.match(client.lastWarning, /Không tải được Fairy-Stockfish/);
+});
+
+test('after ready the WASM watchdog is the search budget plus a 5 s margin', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client, workers } = wasmClient();
+  const box = track(client.search({ fen: INITIAL_FEN, moves: [], timeMs: 1000, requestId: 1 }));
+  t.mock.timers.tick(9000);
+  workers[0].onmessage({ data: { ready: true, requestId: 1 } });
+  t.mock.timers.tick(5999);
+  await Promise.resolve();
+  assert.equal(box.outcome, 'pending');
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  assert.match(box.outcome, /quá thời gian/);
+  assert.match(client.lastWarning, /Không tải được Fairy-Stockfish/);
+});
+
+test('ready from a terminated worker cannot rescue the replacement start-up', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client, workers } = wasmClient();
+  const first = track(client.search({ fen: INITIAL_FEN, moves: [], timeMs: 500, requestId: 1 }));
+  const second = track(client.search({ fen: INITIAL_FEN, moves: [], timeMs: 500, requestId: 2 }));
+  workers[0].onmessage({ data: { ready: true, requestId: 2 } });
+  t.mock.timers.tick(10000);
+  await Promise.resolve();
+  assert.equal(first.outcome, 'Đã hủy lượt tính.');
+  assert.notEqual(second.outcome, 'pending');
 });
 
 test('engine returning no move while rules still have legal moves is a clear error', async () => {

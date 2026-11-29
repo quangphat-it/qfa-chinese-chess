@@ -1,6 +1,12 @@
 import { parseFen, applyMove, legalMoves } from './rules.js';
 
 const LOAD_WARNING = 'Không tải được Fairy-Stockfish. Chọn thử lại để dùng bot JavaScript cơ bản.';
+// Covers downloading the ~1.6 MB WASM and compiling it on a slow mobile device; a refused pthread worker
+// (seen in Playwright WebKit under COEP) leaves start-up hanging, so fail fast rather than wait out a long watchdog.
+const WASM_STARTUP_MS = 10000;
+const WASM_SEARCH_MARGIN_MS = 5000;
+const JS_SEARCH_MARGIN_MS = 3000;
+const TIMEOUT_MESSAGE = 'Engine quá thời gian phản hồi. Vui lòng thử lại.';
 const MISMATCH_WARNING = 'Fairy-Stockfish trả nước không khớp luật của ứng dụng. Lần thử lại sẽ dùng bot JavaScript cơ bản.';
 
 export class EngineClient {
@@ -56,10 +62,17 @@ export class EngineClient {
         }
         reject(error);
       };
-      this.pending = { reject, worker, timer: setTimeout(() => fail(new Error('Engine quá thời gian phản hồi. Vui lòng thử lại.')), (useWasm ? 20000 : 3000) + timeMs) };
+      const arm = (delay, message) => {
+        clearTimeout(this.pending.timer);
+        this.pending.timer = setTimeout(() => fail(new Error(message)), delay);
+      };
+      this.pending = { reject, worker, timer: null };
+      if (useWasm) arm(WASM_STARTUP_MS, 'Fairy-Stockfish không khởi động kịp.');
+      else arm(JS_SEARCH_MARGIN_MS + timeMs, TIMEOUT_MESSAGE);
       worker.onerror = event => fail(new Error(event.message || 'Không khởi động được engine.'));
       worker.onmessage = ({ data }) => {
         if (!this.pending || this.pending.worker !== worker || data.requestId !== request.requestId) return;
+        if (data.ready) { if (useWasm) arm(timeMs + WASM_SEARCH_MARGIN_MS, TIMEOUT_MESSAGE); return; }
         if (data.error) { fail(new Error(data.error)); return; }
         if (!data.bestmove) { fail(new Error('Engine không tìm được nước đi dù luật vẫn còn nước hợp lệ.'), MISMATCH_WARNING); return; }
         if (!allowed.includes(data.bestmove)) { fail(new Error('Engine trả nước đi không hợp lệ.'), MISMATCH_WARNING); return; }

@@ -1,6 +1,6 @@
-// Real-browser acceptance checks for the handoff checklist (needs Chrome and Playwright installed with --no-save).
+// Real-browser acceptance checks for the handoff checklist (needs Playwright installed with --no-save; Chrome by default).
 // Usage: node scripts/browser-acceptance.mjs <baseUrl> [--fallback]
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 
 const base = process.argv[2] || 'http://localhost:4173/';
 const expectWasm = !process.argv.includes('--fallback');
@@ -9,7 +9,9 @@ const record = (name, ok, detail = '') => { results.push({ name, ok, detail }); 
 const idx = s => (s.charCodeAt(0) - 97) + Number(s[1]) * 9;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const browser = await chromium.launch({ channel: 'chrome' });
+// BROWSER=firefox or BROWSER=webkit uses Playwright's bundled engines (npx playwright install firefox webkit).
+const engines = { chrome: () => chromium.launch({ channel: 'chrome' }), firefox: () => firefox.launch(), webkit: () => webkit.launch() };
+const browser = await engines[process.env.BROWSER || 'chrome']();
 
 async function openPage(options = {}) {
   const context = await browser.newContext(options);
@@ -188,7 +190,7 @@ try {
 
   // 8. Narrow touch screen.
   {
-    const page = await openPage({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    const page = await openPage({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: process.env.BROWSER !== 'firefox', deviceScaleFactor: 2 });
     const width = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     const cell = await page.$eval(`[data-square="${idx('h2')}"]`, e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
     await page.tap(`[data-square="${idx('h2')}"]`); await page.tap(`[data-square="${idx('e2')}"]`);
@@ -220,6 +222,8 @@ try {
     record('license and source assets served', checks.every(c => c.endsWith('=200')), checks.join(' '));
     await page.context().close();
   }
+} catch (error) {
+  record('run aborted', false, error.message.split('\n')[0]);
 } finally {
   await browser.close();
   const failed = results.filter(r => !r.ok);

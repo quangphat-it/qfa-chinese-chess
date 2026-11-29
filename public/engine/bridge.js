@@ -27,6 +27,7 @@ self.onmessage = async ({ data }) => {
         engine.postMessage('setoption Use_NNUE false');
         engine.postMessage('isready');
       } else if (line === 'readyok') {
+        self.postMessage({ requestId: data.requestId, ready: true });
         engine.postMessage(`position fen ${data.fen}${data.moves?.length ? ` moves ${data.moves.join(' ')}` : ''}`);
         engine.postMessage(`go movetime ${data.timeMs} searchmoves ${data.allowed.join(' ')}`);
       } else if (line.startsWith('info ')) {
