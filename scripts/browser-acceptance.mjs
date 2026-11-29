@@ -13,8 +13,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const engines = { chrome: () => chromium.launch({ channel: 'chrome' }), firefox: () => firefox.launch(), webkit: () => webkit.launch() };
 const browser = await engines[process.env.BROWSER || 'chrome']();
 
+// The first-run tour would cover the board; these checks start as a returning visitor.
+const markTourSeen = context => context.addInitScript(() => { try { localStorage.setItem('qfa.tour:v1', 'completed'); } catch {} });
 async function openPage(options = {}) {
   const context = await browser.newContext(options);
+  await markTourSeen(context);
   const page = await context.newPage();
   page.errors = [];
   page.on('pageerror', e => page.errors.push(e.message));
@@ -176,6 +179,7 @@ try {
   // 7. Engine failure then retry (only meaningful on the WASM path).
   if (expectWasm) {
     const context = await browser.newContext();
+    await markTourSeen(context);
     await context.route('**/engine/stockfish.wasm', r => r.abort());
     const page = await context.newPage();
     await page.goto(base); await page.waitForSelector('.square');

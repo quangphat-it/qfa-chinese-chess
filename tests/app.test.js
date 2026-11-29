@@ -3,16 +3,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as rules from '../src/rules.js';
+import { createStorage } from '../src/storage.js';
+import { describeMove, kingSquare, soundFor } from '../src/game-events.js';
+import { slideDuration } from '../src/motion.js';
+import { TOUR_STEPS, QUICK_GUIDE } from '../src/guide.js';
 
 // Run the actual controller with browser and engine boundaries replaced. Search
 // intentionally ignores cancellation so these tests exercise late-reply guards.
-async function controller({ importMeta = {} } = {}) {
+async function controller({ importMeta = {}, tourSeen = true } = {}) {
   const calls = [], listeners = {}, focused = [];
   const app = { innerHTML: '', addEventListener(name, callback) { listeners[name] = callback; }, contains: el => Boolean(el?.inApp) };
   const fenInput = { id: 'fen', value: '', focus() { focused.push('#fen'); } };
   // Mirror the browser: a selector only matches if the rendered markup has it.
   const attribute = selector => selector.startsWith('#') ? `id="${selector.slice(1)}"` : selector.slice(1, -1);
-  const document = { activeElement: null, querySelector(selector) {
+  const document = { activeElement: null, addEventListener() {}, querySelector(selector) {
     if (selector === '#app') return app;
     if (selector === '#fen') return fenInput;
     return app.innerHTML.includes(attribute(selector)) ? { focus() { focused.push(selector); } } : null;
@@ -23,13 +27,31 @@ async function controller({ importMeta = {} } = {}) {
     stop() { this.stopCount++; }
     search(request) { return new Promise((resolve, reject) => calls.push({ request, resolve, reject })); }
   }
+  // Feedback boundaries record what the controller asked for; the game-event logic itself is real.
+  const sounds = [], effects = [], overlays = {};
+  const fakeSound = { settings: { muted: false, volume: 0.7 }, unlock() {}, play(name, options) { sounds.push({ name, ...options }); return true; }, stopAll() { sounds.push({ name: 'stop-all' }); } };
+  const fakeMotion = { reduced: false, play(kind, data) { effects.push({ kind, ...data }); }, drop() {}, clear() { effects.push({ kind: 'clear' }); }, apply() {} };
+  const fakeTour = options => {
+    const tour = overlays.tour = { isOpen: false, opened: 0,
+      shouldAutoStart: () => !tourSeen, reposition() {},
+      welcome() { if (tour.isOpen) return; tour.isOpen = true; tour.opened++; options.onOpen(); },
+      start() { tour.welcome(); },
+      skip() { if (!tour.isOpen) return; tour.isOpen = false; options.onClose('skipped'); } };
+    return tour;
+  };
+  const fakeHelp = options => (overlays.help = { isOpen: false,
+    open() { overlays.help.isOpen = true; options.onOpen(); },
+    close(reason = 'close') { overlays.help.isOpen = false; options.onClose(reason); } });
   const context = vm.createContext({
     ...rules, EngineClient: FakeEngine, importMeta, document,
-    window: { addEventListener() {} }, navigator: {},
+    window: { addEventListener() {}, innerWidth: 1280 }, navigator: {},
+    createStorage: () => createStorage(() => null), createSound: () => fakeSound, createMotion: () => fakeMotion,
+    describeMove, kingSquare, soundFor, slideDuration, TOUR_STEPS, QUICK_GUIDE,
+    createTour: fakeTour, createHelpDialog: fakeHelp, createSoundPanel: () => ({ open() {}, close() {}, toggle() {} }),
   });
-  const source = (await readFile(new URL('../src/app.js', import.meta.url), 'utf8')).replace(/^import .*;\n/gm, '').replace(/import\.meta/g, 'importMeta');
+  const source = (await readFile(new URL('../src/app.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '').replace(/import\.meta/g, 'importMeta');
   vm.runInContext(source + `\nglobalThis.controller = { engine, chooseSquare, handleAction, snapshot: () => ({ fen: toFen(state), moves: history.map(h => h.move), player, editing, thinking, requestId, error, fenError, fenText, stops: engine.stopCount }) };`, context);
-  return { app, fenInput, calls, document, focused, ...context.controller,
+  return { app, fenInput, calls, document, focused, sounds, effects, overlays, ...context.controller,
     clickSide(side) { listeners.click({ target: { closest(selector) { return selector === '[data-side]' ? { dataset: { side } } : null; } } }); },
     change(id, value) { listeners.change({ target: { id, value } }); },
     typeFen(value) { fenInput.value = value; listeners.input({ target: fenInput }); },
