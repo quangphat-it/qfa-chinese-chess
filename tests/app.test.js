@@ -352,3 +352,90 @@ test('history from a Red-to-move root pairs moves from move 1', async () => {
   reply(ui.calls[0]); await settle();
   assert.deepEqual(historyRows(ui.app.innerHTML), [['1.', 'a3a4', ui.snapshot().moves[1]]]);
 });
+
+test('each confirmed move triggers exactly one sound and undo never replays it', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.deepEqual(ui.sounds.map(s => s.name), ['move']);
+  reply(ui.calls[0]); await settle();
+  assert.deepEqual(ui.sounds.map(s => s.name), ['move', 'move']);
+  ui.chooseSquare(19);
+  assert.equal(ui.sounds.length, 2, 'selecting a piece and re-rendering is silent');
+  await ui.handleAction('undo');
+  assert.deepEqual(ui.sounds.map(s => s.name), ['move', 'move', 'stop-all']);
+  assert.ok(ui.effects.some(e => e.kind === 'clear'), 'undo cancels running move effects');
+});
+
+test('capture and mate pick the highest-priority cue and sync to the landing', async () => {
+  const ui = await controller();
+  await practice(ui, '3k5/7R1/9/9/9/9/9/9/9/R3K4 w - - 0 1');
+  ui.chooseSquare(0); ui.chooseSquare(81); // a0a9 mates
+  assert.equal(ui.sounds.at(-1).name, 'win');
+  assert.ok(ui.sounds.at(-1).delay > 0);
+  assert.ok(ui.effects.some(e => e.kind === 'result'));
+  assert.equal(ui.calls.length, 0, 'a finished game never asks the engine');
+});
+
+test('opening the tour while the bot thinks cancels the search and ignores its late reply', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.equal(ui.snapshot().thinking, true);
+  const id = ui.snapshot().requestId;
+  ui.overlays.tour.start();
+  assert.equal(ui.snapshot().thinking, false);
+  assert.ok(ui.snapshot().requestId > id);
+  assert.match(ui.app.innerHTML, /class="app-shell" inert/);
+  reply(ui.calls[0]); await settle();
+  assert.equal(ui.snapshot().moves.length, 1, 'stale reply is not applied');
+  ui.chooseSquare(19);
+  assert.match(ui.app.innerHTML, /Tạm dừng/);
+  assert.doesNotMatch(ui.app.innerHTML, /square selected/, 'board is locked while the tour is open');
+  ui.overlays.tour.skip();
+  assert.equal(ui.calls.length, 2, 'closing restarts the bot exactly once');
+  assert.equal(ui.calls[1].request.moves.length, 1);
+  assert.doesNotMatch(ui.app.innerHTML, /inert/);
+  reply(ui.calls[1]); await settle();
+  assert.equal(ui.snapshot().moves.length, 2);
+});
+
+test('closing the tour on the player turn or after the game ended does not start the bot', async () => {
+  const ui = await controller();
+  ui.overlays.tour.start();
+  ui.chooseSquare(19);
+  assert.doesNotMatch(ui.app.innerHTML, /square selected/, 'pieces cannot be selected on the player turn while locked');
+  ui.overlays.tour.skip();
+  assert.equal(ui.calls.length, 0);
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.equal(ui.calls.length, 1);
+});
+
+test('first visit opens the welcome without touching the game; returning visitors are left alone', async () => {
+  const fresh = await controller({ tourSeen: false });
+  assert.equal(fresh.overlays.tour.isOpen, true);
+  assert.equal(fresh.snapshot().fen, rules.INITIAL_FEN);
+  assert.equal(fresh.calls.length, 0);
+  const returning = await controller();
+  assert.equal(returning.overlays.tour.opened, 0);
+});
+
+test('help dialog hands over to the tour without restarting the bot in between', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  await ui.handleAction('help');
+  assert.equal(ui.snapshot().thinking, false);
+  ui.overlays.help.close('tour');
+  assert.equal(ui.overlays.tour.isOpen, true);
+  assert.equal(ui.calls.length, 1, 'no search started during the hand-over');
+  ui.overlays.tour.skip();
+  assert.equal(ui.calls.length, 2);
+});
+
+test('the tour opens a collapsed settings panel and restores it when closed', async () => {
+  const ui = await controller();
+  await ui.handleAction('toggle-panel');
+  assert.match(ui.app.innerHTML, /control-panel is-collapsed/);
+  ui.overlays.tour.start();
+  assert.doesNotMatch(ui.app.innerHTML, /is-collapsed/);
+  ui.overlays.tour.skip();
+  assert.match(ui.app.innerHTML, /control-panel is-collapsed/);
+});
