@@ -3,16 +3,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as rules from '../src/rules.js';
+import { createStorage } from '../src/storage.js';
+import { describeMove, kingSquare, soundFor } from '../src/game-events.js';
+import { slideDuration } from '../src/motion.js';
+import { TOUR_STEPS, QUICK_GUIDE, FEN_PROMPTS } from '../src/guide.js';
 
 // Run the actual controller with browser and engine boundaries replaced. Search
 // intentionally ignores cancellation so these tests exercise late-reply guards.
-async function controller({ importMeta = {} } = {}) {
+async function controller({ importMeta = {}, tourSeen = true, clipboard } = {}) {
   const calls = [], listeners = {}, focused = [];
   const app = { innerHTML: '', addEventListener(name, callback) { listeners[name] = callback; }, contains: el => Boolean(el?.inApp) };
   const fenInput = { id: 'fen', value: '', focus() { focused.push('#fen'); } };
   // Mirror the browser: a selector only matches if the rendered markup has it.
   const attribute = selector => selector.startsWith('#') ? `id="${selector.slice(1)}"` : selector.slice(1, -1);
-  const document = { activeElement: null, querySelector(selector) {
+  const document = { activeElement: null, addEventListener() {}, querySelector(selector) {
     if (selector === '#app') return app;
     if (selector === '#fen') return fenInput;
     return app.innerHTML.includes(attribute(selector)) ? { focus() { focused.push(selector); } } : null;
@@ -23,20 +27,75 @@ async function controller({ importMeta = {} } = {}) {
     stop() { this.stopCount++; }
     search(request) { return new Promise((resolve, reject) => calls.push({ request, resolve, reject })); }
   }
+  // Feedback boundaries record what the controller asked for; the game-event logic itself is real.
+  const sounds = [], effects = [], overlays = {};
+  const fakeSound = { settings: { muted: false, volume: 0.7 }, unlock() {}, play(name, options) { sounds.push({ name, ...options }); return true; }, stopAll() { sounds.push({ name: 'stop-all' }); } };
+  const fakeMotion = { reduced: false, play(kind, data) { effects.push({ kind, ...data }); }, drop() {}, clear() { effects.push({ kind: 'clear' }); }, apply() {} };
+  const fakeTour = options => {
+    const tour = overlays.tour = { isOpen: false, opened: 0,
+      shouldAutoStart: () => !tourSeen, reposition() {},
+      welcome() { if (tour.isOpen) return; tour.isOpen = true; tour.opened++; options.onOpen(); },
+      start() { tour.welcome(); },
+      skip() { if (!tour.isOpen) return; tour.isOpen = false; options.onClose('skipped'); } };
+    return tour;
+  };
+  const fakeHelp = options => (overlays.help = { isOpen: false,
+    open() { overlays.help.isOpen = true; options.onOpen(); },
+    close(reason = 'close') { overlays.help.isOpen = false; options.onClose(reason); } });
   const context = vm.createContext({
     ...rules, EngineClient: FakeEngine, importMeta, document,
-    window: { addEventListener() {} }, navigator: {},
+    window: { addEventListener() {}, innerWidth: 1280 }, navigator: { clipboard },
+    createStorage: () => createStorage(() => null), createSound: () => fakeSound, createMotion: () => fakeMotion,
+    describeMove, kingSquare, soundFor, slideDuration, TOUR_STEPS, QUICK_GUIDE, FEN_PROMPTS,
+    createTour: fakeTour, createHelpDialog: fakeHelp, createSoundPanel: () => ({ open() {}, close() {}, toggle() {} }),
   });
-  const source = (await readFile(new URL('../src/app.js', import.meta.url), 'utf8')).replace(/^import .*;\n/gm, '').replace(/import\.meta/g, 'importMeta');
+  const source = (await readFile(new URL('../src/app.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '').replace(/import\.meta/g, 'importMeta');
   vm.runInContext(source + `\nglobalThis.controller = { engine, chooseSquare, handleAction, snapshot: () => ({ fen: toFen(state), moves: history.map(h => h.move), player, editing, thinking, requestId, error, fenError, fenText, stops: engine.stopCount }) };`, context);
-  return { app, fenInput, calls, document, focused, ...context.controller,
+  return { app, fenInput, calls, document, focused, sounds, effects, overlays, ...context.controller,
     clickSide(side) { listeners.click({ target: { closest(selector) { return selector === '[data-side]' ? { dataset: { side } } : null; } } }); },
     change(id, value) { listeners.change({ target: { id, value } }); },
     typeFen(value) { fenInput.value = value; listeners.input({ target: fenInput }); },
+    typePrompt(value) { listeners.input({ target: { id: 'fen-prompt', value } }); },
     toggleFenBox(open) { listeners.toggle({ target: { open, classList: { contains: name => name === 'fen-box' } } }); },
   };
 }
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
+test('prompt drafts survive template changes and bot renders without changing the game', async () => {
+  const copied = [];
+  const ui = await controller({ clipboard: { async writeText(text) { copied.push(text); } } });
+  ui.toggleFenBox(true);
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  const before = ui.snapshot();
+  ui.typeFen('unsaved FEN');
+  ui.typePrompt('Custom <lesson> & tactics');
+  ui.change('fen-prompt-kind', 'curriculum');
+  await ui.handleAction('copy-fen-prompt');
+  assert.equal(copied[0], FEN_PROMPTS.curriculum.text);
+  assert.equal(ui.snapshot().requestId, before.requestId);
+  assert.equal(ui.snapshot().fen, before.fen);
+  assert.equal(ui.snapshot().thinking, true);
+  ui.change('fen-prompt-kind', 'position');
+  reply(ui.calls[0]); await settle();
+  assert.match(ui.app.innerHTML, /Custom &lt;lesson&gt; &amp; tactics/);
+  assert.equal(ui.snapshot().fenText, 'unsaved FEN');
+  assert.match(ui.app.innerHTML, /<details class="fen-box"[^>]*open/);
+  await ui.handleAction('copy-fen-prompt');
+  assert.equal(copied[1], 'Custom <lesson> & tactics');
+});
+
+test('blocked prompt clipboard selects the prompt and keeps the position intact', async () => {
+  const ui = await controller({ clipboard: { async writeText() { throw new Error('blocked'); } } });
+  let selected = false;
+  const query = ui.document.querySelector;
+  ui.document.querySelector = selector => selector === '#fen-prompt'
+    ? { focus() {}, select() { selected = true; } } : query(selector);
+  await ui.handleAction('copy-fen-prompt');
+  assert.equal(selected, true);
+  assert.equal(ui.snapshot().fen, rules.INITIAL_FEN);
+  assert.equal(ui.calls.length, 0);
+  assert.match(ui.app.innerHTML, /sao chép thủ công/);
+});
+
 const reply = call => {
   let state = rules.parseFen(call.request.fen);
   for (const move of call.request.moves) state = rules.applyMove(state, move);
@@ -329,4 +388,91 @@ test('history from a Red-to-move root pairs moves from move 1', async () => {
   ui.chooseSquare(27); ui.chooseSquare(36);
   reply(ui.calls[0]); await settle();
   assert.deepEqual(historyRows(ui.app.innerHTML), [['1.', 'a3a4', ui.snapshot().moves[1]]]);
+});
+
+test('each confirmed move triggers exactly one sound and undo never replays it', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.deepEqual(ui.sounds.map(s => s.name), ['move']);
+  reply(ui.calls[0]); await settle();
+  assert.deepEqual(ui.sounds.map(s => s.name), ['move', 'move']);
+  ui.chooseSquare(19);
+  assert.equal(ui.sounds.length, 2, 'selecting a piece and re-rendering is silent');
+  await ui.handleAction('undo');
+  assert.deepEqual(ui.sounds.map(s => s.name), ['move', 'move', 'stop-all']);
+  assert.ok(ui.effects.some(e => e.kind === 'clear'), 'undo cancels running move effects');
+});
+
+test('capture and mate pick the highest-priority cue and sync to the landing', async () => {
+  const ui = await controller();
+  await practice(ui, '3k5/7R1/9/9/9/9/9/9/9/R3K4 w - - 0 1');
+  ui.chooseSquare(0); ui.chooseSquare(81); // a0a9 mates
+  assert.equal(ui.sounds.at(-1).name, 'win');
+  assert.ok(ui.sounds.at(-1).delay > 0);
+  assert.ok(ui.effects.some(e => e.kind === 'result'));
+  assert.equal(ui.calls.length, 0, 'a finished game never asks the engine');
+});
+
+test('opening the tour while the bot thinks cancels the search and ignores its late reply', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.equal(ui.snapshot().thinking, true);
+  const id = ui.snapshot().requestId;
+  ui.overlays.tour.start();
+  assert.equal(ui.snapshot().thinking, false);
+  assert.ok(ui.snapshot().requestId > id);
+  assert.match(ui.app.innerHTML, /class="app-shell" inert/);
+  reply(ui.calls[0]); await settle();
+  assert.equal(ui.snapshot().moves.length, 1, 'stale reply is not applied');
+  ui.chooseSquare(19);
+  assert.match(ui.app.innerHTML, /Tạm dừng/);
+  assert.doesNotMatch(ui.app.innerHTML, /square selected/, 'board is locked while the tour is open');
+  ui.overlays.tour.skip();
+  assert.equal(ui.calls.length, 2, 'closing restarts the bot exactly once');
+  assert.equal(ui.calls[1].request.moves.length, 1);
+  assert.doesNotMatch(ui.app.innerHTML, /inert/);
+  reply(ui.calls[1]); await settle();
+  assert.equal(ui.snapshot().moves.length, 2);
+});
+
+test('closing the tour on the player turn or after the game ended does not start the bot', async () => {
+  const ui = await controller();
+  ui.overlays.tour.start();
+  ui.chooseSquare(19);
+  assert.doesNotMatch(ui.app.innerHTML, /square selected/, 'pieces cannot be selected on the player turn while locked');
+  ui.overlays.tour.skip();
+  assert.equal(ui.calls.length, 0);
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.equal(ui.calls.length, 1);
+});
+
+test('first visit opens the welcome without touching the game; returning visitors are left alone', async () => {
+  const fresh = await controller({ tourSeen: false });
+  assert.equal(fresh.overlays.tour.isOpen, true);
+  assert.equal(fresh.snapshot().fen, rules.INITIAL_FEN);
+  assert.equal(fresh.calls.length, 0);
+  const returning = await controller();
+  assert.equal(returning.overlays.tour.opened, 0);
+});
+
+test('help dialog hands over to the tour without restarting the bot in between', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  await ui.handleAction('help');
+  assert.equal(ui.snapshot().thinking, false);
+  ui.overlays.help.close('tour');
+  assert.equal(ui.overlays.tour.isOpen, true);
+  assert.equal(ui.calls.length, 1, 'no search started during the hand-over');
+  ui.overlays.tour.skip();
+  assert.equal(ui.calls.length, 2);
+});
+
+test('the tour opens a collapsed settings panel and restores it when closed', async () => {
+  const ui = await controller();
+  await ui.handleAction('toggle-panel');
+  assert.match(ui.app.innerHTML, /control-panel is-collapsed/);
+  ui.overlays.tour.start();
+  assert.doesNotMatch(ui.app.innerHTML, /is-collapsed/);
+  ui.overlays.tour.skip();
+  assert.match(ui.app.innerHTML, /control-panel is-collapsed/);
 });

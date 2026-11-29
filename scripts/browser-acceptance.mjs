@@ -13,8 +13,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const engines = { chrome: () => chromium.launch({ channel: 'chrome' }), firefox: () => firefox.launch(), webkit: () => webkit.launch() };
 const browser = await engines[process.env.BROWSER || 'chrome']();
 
+// The first-run tour would cover the board; these checks start as a returning visitor.
+const markTourSeen = context => context.addInitScript(() => { try { localStorage.setItem('qfa.tour:v1', 'completed'); } catch {} });
 async function openPage(options = {}) {
   const context = await browser.newContext(options);
+  await markTourSeen(context);
   const page = await context.newPage();
   page.errors = [];
   page.on('pageerror', e => page.errors.push(e.message));
@@ -176,6 +179,7 @@ try {
   // 7. Engine failure then retry (only meaningful on the WASM path).
   if (expectWasm) {
     const context = await browser.newContext();
+    await markTourSeen(context);
     await context.route('**/engine/stockfish.wasm', r => r.abort());
     const page = await context.newPage();
     await page.goto(base); await page.waitForSelector('.square');
@@ -210,6 +214,86 @@ try {
     const next = await page.evaluate(() => document.activeElement?.dataset?.square ?? document.activeElement?.tagName);
     record('keyboard focus survives re-render', focused === String(idx('h2')), `focused=${focused} afterTab=${next}`);
     await page.context().close();
+  }
+
+  // 11. First-run tour: welcome on first visit, skip at once, never again; bot resumes on close.
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    page.errors = []; page.on('pageerror', e => page.errors.push(e.message));
+    await page.goto(base); await page.waitForSelector('.tour');
+    const welcome = await page.isVisible('.tour-card');
+    await page.click('[data-tour="skip"]');
+    const cleared = await page.$('.tour') === null && await page.$('[inert]') === null;
+    await page.reload(); await page.waitForSelector('.square'); await sleep(400);
+    const notAgain = await page.$('.tour') === null;
+    const stored = await page.evaluate(() => localStorage.getItem('qfa.tour:v1'));
+    await page.click(`[data-square="${idx('h2')}"]`); await page.click(`[data-square="${idx('e2')}"]`);
+    await waitMoves(page, 2);
+    record('tour: welcome, one-click skip, not shown again, board usable', welcome && cleared && notAgain && stored === 'skipped' && page.errors.length === 0, `welcome=${welcome} cleared=${cleared} notAgain=${notAgain} stored=${stored}`);
+    await context.close();
+  }
+  {
+    const page = await openPage();
+    await setBudget(page, 3000);
+    await page.click(`[data-square="${idx('h2')}"]`); await page.click(`[data-square="${idx('e2')}"]`);
+    await sleep(300);
+    const wasThinking = await thinking(page);
+    await page.click('[data-action="help"]');
+    await page.click('.help-dialog [value="tour"]');
+    await page.waitForSelector('.tour-card');
+    const progress = await page.textContent('.tour-progress');
+    const paused = !(await thinking(page));
+    const focusInCard = await page.evaluate(() => document.activeElement?.closest('.tour-card') !== null);
+    let steps = 0;
+    while (await page.$('[data-tour="next"]') && steps < 10) { steps++; await page.click('[data-tour="next"]'); await sleep(60); }
+    const gone = await page.$('.tour') === null && await page.$('[inert]') === null;
+    await waitMoves(page, 2, 20000);
+    const completed = await page.evaluate(() => localStorage.getItem('qfa.tour:v1'));
+    record('tour from help: pauses bot, keyboard focus in card, completes, bot resumes once', wasThinking && paused && focusInCard && gone && await moveCount(page) === 2 && completed === 'completed',
+      `progress="${progress}" steps=${steps} paused=${paused} focus=${focusInCard} gone=${gone} moves=${await moveCount(page)} stored=${completed}`);
+    await page.click('[data-action="help"]');
+    await page.click('.help-dialog [value="tour"]');
+    await page.waitForSelector('.tour-card');
+    await page.keyboard.press('Escape');
+    const escaped = await page.$('.tour') === null;
+    record('tour: Escape closes and returns control', escaped && page.errors.length === 0, `escaped=${escaped}`);
+    await page.context().close();
+  }
+
+  // 12. Blocked localStorage: app works, welcome shows once per session only.
+  {
+    const context = await browser.newContext();
+    await context.addInitScript(() => { Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } }); });
+    const page = await context.newPage();
+    page.errors = []; page.on('pageerror', e => page.errors.push(e.message));
+    await page.goto(base); await page.waitForSelector('.tour');
+    await page.keyboard.press('Escape');
+    await page.click('[data-action="help"]'); await page.keyboard.press('Escape');
+    const noRepeat = await page.$('.tour') === null;
+    await page.click(`[data-square="${idx('h2')}"]`); await page.click(`[data-square="${idx('e2')}"]`);
+    await waitMoves(page, 2);
+    record('blocked localStorage: no crash, no repeated welcome, game playable', noRepeat && page.errors.length === 0, `errors=${page.errors.length}`);
+    await context.close();
+  }
+
+  // 13. Sound settings persist across reload; reduced motion keeps the game responsive.
+  {
+    const page = await openPage();
+    await page.click('[data-action="sound"]');
+    await page.click('.sound-panel [data-sound="toggle"]');
+    const label = await page.getAttribute('[data-action="sound"]', 'aria-label');
+    await page.reload(); await page.waitForSelector('.square');
+    const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('qfa.audio:v1') || '{}').muted);
+    const labelAfter = await page.getAttribute('[data-action="sound"]', 'aria-label');
+    record('sound: mute persists across reload', persisted === true && /tắt/.test(labelAfter), `label="${label}" after="${labelAfter}"`);
+    await page.context().close();
+    const reduced = await openPage({ reducedMotion: 'reduce' });
+    await reduced.click(`[data-square="${idx('h2')}"]`); await reduced.click(`[data-square="${idx('e2')}"]`);
+    const moved = await reduced.$eval(`[data-square="${idx('e2')}"] .piece`, e => e.getAnimations().every(a => !JSON.stringify(a.effect.getKeyframes()).includes('translate')));
+    await waitMoves(reduced, 2);
+    record('reduced motion: no travel animation, bot still replies', moved && reduced.errors.length === 0);
+    await reduced.context().close();
   }
 
   // 10. Distributed license/source assets are reachable on this host.
