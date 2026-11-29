@@ -342,6 +342,10 @@ h2 { margin: 0; font-size: var(--text-md); font-weight: 600; }
 .fen-box summary { cursor: pointer; font-size: var(--text-sm); font-weight: 500; line-height: 44px; color: var(--color-text-muted); border-radius: var(--radius-sm); touch-action: manipulation; }
 .fen-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .fen-actions button { font-size: var(--text-xs); }
+.fen-prompt-panel { display: grid; gap: var(--space-3); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--color-border); min-width: 0; }
+.fen-prompt-panel .hint { margin: 0; }
+.fen-prompt-panel textarea { min-height: 200px; font-family: var(--font-ui); line-height: 1.6; }
+.fen-prompt-panel [role="status"]:empty { display: none; }
 .history-panel { min-height: 180px; }
 .panel-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
 .panel-heading span { font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }

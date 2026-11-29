@@ -1,5 +1,12 @@
 # Kiểm chứng bản MVP
 
+## Bổ sung prompt FEN cho GPT — 2026-11-30
+
+- Hai mẫu chỉnh sửa được ngay trong phần FEN: tạo thế theo yêu cầu và giáo trình GPT. Sao chép prompt có phản hồi tại chỗ và chọn văn bản để sao chép thủ công khi clipboard không khả dụng. Bản nháp từng mẫu và nội dung FEN giữ nguyên khi đổi mẫu hoặc bot render lại bàn.
+- `npm test`: 105/105; `npm run build`: đạt; `git diff --check`: đạt.
+- Chrome/Playwright tại `http://127.0.0.1:5173/`, desktop 1440×900 và mobile 360×812: đổi mẫu, sửa bản nháp, clipboard thật, clipboard bị chặn, render lại, nhập FEN và bắt đầu luyện đạt; không tràn ngang, không có lỗi JavaScript. Đã xem ảnh mobile. Script và ảnh ngoài repo: `../e2e-tools/fen-prompt-check.mjs`, `../e2e-tools/shots/fen-prompts/`.
+- Chưa kiểm chứng chất lượng FEN/lời giải do GPT tạo; tính năng cung cấp prompt, không tự gọi GPT.
+
 ## Vòng nâng cấp giao diện, hiệu ứng, âm thanh, tour — 2026-11-30 (Asia/Saigon)
 
 Nhánh `feat/ui-motion-audio-tour`. Điều phối: Claude (Opus 5.5). Triển khai: Codex CLI (bàn cờ, quân, responsive, motion; sau đó review + sửa tour), Antigravity CLI (bản đầu của tour/hướng dẫn chưa kiểm chứng vì chế độ headless từ chối lệnh; sau đó review chỉ-đọc phần bàn cờ và cập nhật nội dung ký hiệu). Chi tiết phân quyền, trở ngại và review chéo: [UI_CONTRACT.md](UI_CONTRACT.md). Thiết kế: [UI_DESIGN.md](UI_DESIGN.md).

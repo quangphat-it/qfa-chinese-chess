@@ -56,6 +56,8 @@ Tự tổng hợp bằng Web Audio API, không có tệp âm thanh hay giấy ph
 
 ## Chạy và kiểm thử
 
+Trong “Nhập / xuất thế FEN”, mục “Nhờ GPT soạn bài luyện” có hai prompt: tạo thế theo yêu cầu và giáo trình 5 buổi. Người dùng chỉnh thông tin trong ngoặc vuông, sao chép sang GPT rồi nhập riêng dòng FEN trả về. Prompt ghi rõ quy ước Xiangqi của ứng dụng và yêu cầu phân biệt lời giải chưa được engine kiểm chứng. Bản chỉnh sửa của từng mẫu được giữ qua các lần render trong phiên trang, không lưu sau tải lại. Nếu clipboard bị chặn, vùng prompt được chọn để sao chép thủ công. Không có kết nối GPT/API tự động.
+
 ```sh
 npm ci && npm test && npm run build
 npx vite preview --port 4173

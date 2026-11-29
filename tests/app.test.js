@@ -6,11 +6,11 @@ import * as rules from '../src/rules.js';
 import { createStorage } from '../src/storage.js';
 import { describeMove, kingSquare, soundFor } from '../src/game-events.js';
 import { slideDuration } from '../src/motion.js';
-import { TOUR_STEPS, QUICK_GUIDE } from '../src/guide.js';
+import { TOUR_STEPS, QUICK_GUIDE, FEN_PROMPTS } from '../src/guide.js';
 
 // Run the actual controller with browser and engine boundaries replaced. Search
 // intentionally ignores cancellation so these tests exercise late-reply guards.
-async function controller({ importMeta = {}, tourSeen = true } = {}) {
+async function controller({ importMeta = {}, tourSeen = true, clipboard } = {}) {
   const calls = [], listeners = {}, focused = [];
   const app = { innerHTML: '', addEventListener(name, callback) { listeners[name] = callback; }, contains: el => Boolean(el?.inApp) };
   const fenInput = { id: 'fen', value: '', focus() { focused.push('#fen'); } };
@@ -44,9 +44,9 @@ async function controller({ importMeta = {}, tourSeen = true } = {}) {
     close(reason = 'close') { overlays.help.isOpen = false; options.onClose(reason); } });
   const context = vm.createContext({
     ...rules, EngineClient: FakeEngine, importMeta, document,
-    window: { addEventListener() {}, innerWidth: 1280 }, navigator: {},
+    window: { addEventListener() {}, innerWidth: 1280 }, navigator: { clipboard },
     createStorage: () => createStorage(() => null), createSound: () => fakeSound, createMotion: () => fakeMotion,
-    describeMove, kingSquare, soundFor, slideDuration, TOUR_STEPS, QUICK_GUIDE,
+    describeMove, kingSquare, soundFor, slideDuration, TOUR_STEPS, QUICK_GUIDE, FEN_PROMPTS,
     createTour: fakeTour, createHelpDialog: fakeHelp, createSoundPanel: () => ({ open() {}, close() {}, toggle() {} }),
   });
   const source = (await readFile(new URL('../src/app.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '').replace(/import\.meta/g, 'importMeta');
@@ -55,10 +55,47 @@ async function controller({ importMeta = {}, tourSeen = true } = {}) {
     clickSide(side) { listeners.click({ target: { closest(selector) { return selector === '[data-side]' ? { dataset: { side } } : null; } } }); },
     change(id, value) { listeners.change({ target: { id, value } }); },
     typeFen(value) { fenInput.value = value; listeners.input({ target: fenInput }); },
+    typePrompt(value) { listeners.input({ target: { id: 'fen-prompt', value } }); },
     toggleFenBox(open) { listeners.toggle({ target: { open, classList: { contains: name => name === 'fen-box' } } }); },
   };
 }
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
+test('prompt drafts survive template changes and bot renders without changing the game', async () => {
+  const copied = [];
+  const ui = await controller({ clipboard: { async writeText(text) { copied.push(text); } } });
+  ui.toggleFenBox(true);
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  const before = ui.snapshot();
+  ui.typeFen('unsaved FEN');
+  ui.typePrompt('Custom <lesson> & tactics');
+  ui.change('fen-prompt-kind', 'curriculum');
+  await ui.handleAction('copy-fen-prompt');
+  assert.equal(copied[0], FEN_PROMPTS.curriculum.text);
+  assert.equal(ui.snapshot().requestId, before.requestId);
+  assert.equal(ui.snapshot().fen, before.fen);
+  assert.equal(ui.snapshot().thinking, true);
+  ui.change('fen-prompt-kind', 'position');
+  reply(ui.calls[0]); await settle();
+  assert.match(ui.app.innerHTML, /Custom &lt;lesson&gt; &amp; tactics/);
+  assert.equal(ui.snapshot().fenText, 'unsaved FEN');
+  assert.match(ui.app.innerHTML, /<details class="fen-box"[^>]*open/);
+  await ui.handleAction('copy-fen-prompt');
+  assert.equal(copied[1], 'Custom <lesson> & tactics');
+});
+
+test('blocked prompt clipboard selects the prompt and keeps the position intact', async () => {
+  const ui = await controller({ clipboard: { async writeText() { throw new Error('blocked'); } } });
+  let selected = false;
+  const query = ui.document.querySelector;
+  ui.document.querySelector = selector => selector === '#fen-prompt'
+    ? { focus() {}, select() { selected = true; } } : query(selector);
+  await ui.handleAction('copy-fen-prompt');
+  assert.equal(selected, true);
+  assert.equal(ui.snapshot().fen, rules.INITIAL_FEN);
+  assert.equal(ui.calls.length, 0);
+  assert.match(ui.app.innerHTML, /sao chép thủ công/);
+});
+
 const reply = call => {
   let state = rules.parseFen(call.request.fen);
   for (const move of call.request.moves) state = rules.applyMove(state, move);
