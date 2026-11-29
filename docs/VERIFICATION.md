@@ -1,5 +1,15 @@
 # Kiểm chứng bản MVP
 
+## Triển khai UI và prompt FEN — 2026-11-30 (Asia/Saigon)
+
+- Chủ dự án đã merge PR #3; GitHub `main` = `9813cb0af4de8a0efbfe84a73a33e631f26de008`.
+- Sites phiên bản 5 triển khai thành công tại https://qfa-chinese-chess-training.truong-phat-3797.chatgpt.site/; giữ quyền public. Nguồn Sites = `4d981285554a7a89aec70edbd0e6725505e29cde`, deployment `appgdep_6b0c721f015c819180c1516a4f9cc935`.
+- Kho Sites có lịch sử riêng, được nối trong checkout `../deploy-ui-9813cb0` bằng merge giữ nguyên cây nội dung GitHub. Điều chỉnh đóng gói sau đó khôi phục Worker phục vụ asset và COOP/COEP; không sửa luật, engine hay giao diện.
+- Lần triển khai static (phiên bản 4) không áp dụng `public/_headers`, khiến bot dùng JavaScript cơ bản. Đã thay bằng `.openai/serve-dist.mjs` từ nguồn Sites cũ, sửa dấu phân cách đường dẫn cho Windows. `npm run build` tạo Worker ESM; bỏ `static` khỏi manifest để Sites sử dụng Worker.
+- Test 105/105 và build đạt. Kiểm tra Worker trong Node: trang, asset JS, WASM và worker con trả 200 với COOP/COEP; bytes WASM khớp bản build. HTTP trên host thật đã có cả hai header.
+- Chrome trên host thật: prompt FEN desktop 1440×900 và mobile 360×812 đạt (đổi mẫu, bản nháp, clipboard thật/bị chặn, nhập FEN, không tràn ngang, không lỗi JavaScript). Script `../e2e-tools/fen-prompt-check.mjs`, ảnh `../e2e-tools/shots/fen-prompts-host/`.
+- Acceptance Chrome trên phiên bản 5: **30/30 đạt**, `crossOriginIsolated=true`, nhãn Fairy-Stockfish WASM, bot trả nước, hủy tìm kiếm, tour, storage bị chặn, âm thanh, reduced motion và tệp giấy phép/nguồn đều đạt. Log ngoài repo: `../handoff/deploy-ui-wasm-chrome.log`. Không chạy lại Firefox/WebKit trong vòng triển khai này.
+
 ## Bổ sung prompt FEN cho GPT — 2026-11-30
 
 - Hai mẫu chỉnh sửa được ngay trong phần FEN: tạo thế theo yêu cầu và giáo trình GPT. Sao chép prompt có phản hồi tại chỗ và chọn văn bản để sao chép thủ công khi clipboard không khả dụng. Bản nháp từng mẫu và nội dung FEN giữ nguyên khi đổi mẫu hoặc bot render lại bàn.
