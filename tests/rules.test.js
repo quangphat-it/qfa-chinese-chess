@@ -159,7 +159,10 @@ test('checkmate is a loss and the initial position is ongoing', () => {
 test('position validation enforces king count, material and reachable squares', () => {
   assert(validatePosition(position({ e0: null })).some(error => error.includes('đúng 1')));
   assert(validatePosition(position({ a0: 'K' })).some(error => error.includes('đúng 1')));
-  assert(validatePosition(position({ a0: 'R', b0: 'R', c0: 'R' })).some(error => error.includes('tối đa 2')));
+  assert.deepEqual(validatePosition(position({ a0: 'R', b0: 'R', c0: 'R' })), ['Đỏ: quá số Xe (tối đa 2).']);
+  for (const [extra, name] of [[{ d9: 'a', f9: 'a', e8: 'a' }, 'Sĩ'], [{ c9: 'b', g9: 'b', a7: 'b' }, 'Tượng'], [{ a9: 'n', b9: 'n', c9: 'n' }, 'Mã'], [{ a9: 'c', b9: 'c', c9: 'c' }, 'Pháo'], [{ a6: 'p', c6: 'p', g6: 'p', i6: 'p', a5: 'p' }, 'Tốt']]) {
+    assert(validatePosition(position(extra, 'b')).includes(`Đen: quá số ${name} (tối đa ${name === 'Tốt' ? 5 : 2}).`), name);
+  }
   assert(validatePosition(position({ e0: null, a0: 'K' })).some(error => error.includes('trong cung')));
   assert(validatePosition(position({ d1: 'A' })).some(error => error.includes('Sĩ')));
   assert(validatePosition(position({ d2: 'B' })).some(error => error.includes('Tượng')));
@@ -171,5 +174,21 @@ test('position validation enforces king count, material and reachable squares', 
 test('a checked moving side is valid; a checked nonmoving side is invalid', () => {
   assert.deepEqual(validatePosition(position({ a0: 'r' })), []);
   assert(validatePosition(position({ a9: 'R' })).some(error => error.includes('không đến lượt')));
-  assert(validatePosition(position({ e5: null })).some(error => error.includes('không đến lượt')));
+});
+
+test('facing generals get a specific error instead of the generic check message', () => {
+  const facing = 'Hai Tướng đang đối mặt trực tiếp (lộ mặt Tướng); thế cờ không hợp lệ.';
+  assert.deepEqual(validatePosition(position({ e5: null })), [facing]);
+  assert.deepEqual(validatePosition(position({ e5: null }, 'b')), [facing]);
+  assert.deepEqual(validatePosition(parseFen('4k4/9/9/9/9/9/9/9/9/4K4 w - - 0 1')), [facing]);
+  assert.deepEqual(validatePosition(position({ e5: null, a9: 'R' })), [facing, 'Bên không đến lượt đang bị chiếu; thế cờ không hợp lệ.']);
+  assert.deepEqual(validatePosition(position({ e0: null, d0: 'K' })), []);
+});
+
+test('FEN field and counter edge cases', () => {
+  const board = INITIAL_FEN.split(' ')[0];
+  for (const tail of [' w', ' w -', ' w - -', '  w	-  -  0  1 ', ' b - - 12 30']) assert.doesNotThrow(() => parseFen(board + tail), tail);
+  assert.equal(parseFen(`${board} b - - 12 30`).turn, 'b');
+  assert.deepEqual([parseFen(`${board} w -`).halfmove, parseFen(`${board} w -`).fullmove], [0, 1]);
+  for (const tail of ['', ' w x -', ' w - x', ' w - - 0x10 1', ' w - - 1e2 1', ' w - - +3 1', ' w - - 0 1.0', ' w - - 0 0', ' w - - 0 1 extra']) assert.throws(() => parseFen(board + tail), tail);
 });

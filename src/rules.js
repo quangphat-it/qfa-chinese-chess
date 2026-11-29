@@ -28,10 +28,10 @@ export function parseFen(fen) {
     if (file !== 9) throw new Error('Mỗi hàng FEN phải có 9 cột.');
   });
   if (!['w', 'r', 'b'].includes(fields[1])) throw new Error('FEN phải chỉ rõ bên đến lượt (w hoặc b).');
-  if (fields.length > 2 && (fields[2] !== '-' || fields[3] !== '-')) throw new Error('FEN cờ tướng không có nhập thành hoặc bắt tốt qua đường.');
-  const halfmove = fields[4] === undefined ? 0 : Number(fields[4]);
-  const fullmove = fields[5] === undefined ? 1 : Number(fields[5]);
-  if (fields.length > 6 || !Number.isInteger(halfmove) || halfmove < 0 || !Number.isInteger(fullmove) || fullmove < 1) throw new Error('Bộ đếm FEN không hợp lệ.');
+  if ((fields[2] ?? '-') !== '-' || (fields[3] ?? '-') !== '-') throw new Error('FEN cờ tướng không có nhập thành hoặc bắt tốt qua đường.');
+  if (fields.length > 6 || !fields.slice(4).every(field => /^\d+$/.test(field))) throw new Error('Bộ đếm FEN không hợp lệ.');
+  const halfmove = Number(fields[4] ?? 0), fullmove = Number(fields[5] ?? 1);
+  if (fullmove < 1) throw new Error('Bộ đếm FEN không hợp lệ.');
   return { board, turn: fields[1] === 'b' ? 'b' : 'r', halfmove, fullmove };
 }
 
@@ -138,16 +138,24 @@ export function outcome(state) {
   return null;
 }
 
+function generalsFacing(board) {
+  const red = board.indexOf('K'), black = board.indexOf('k');
+  if (red < 0 || black < 0 || red % 9 !== black % 9) return false;
+  for (let at = red + 9; at < black; at += 9) if (board[at]) return false;
+  return true;
+}
+
 export function validatePosition(state) {
   const errors = [];
   if (!state || !Array.isArray(state.board) || state.board.length !== 90 || !['r', 'b'].includes(state.turn)) return ['Dữ liệu thế cờ không hợp lệ.'];
   if (state.board.some(piece => piece !== null && piece !== '' && !/^[KABNRCPkabnrcp]$/.test(piece))) return ['Thế cờ chứa quân không hợp lệ.'];
   const limits = { K: 1, A: 2, B: 2, R: 2, N: 2, C: 2, P: 5 };
+  const names = { A: 'Sĩ', B: 'Tượng', R: 'Xe', N: 'Mã', C: 'Pháo', P: 'Tốt' };
   for (const side of ['r', 'b']) {
     const name = side === 'r' ? 'Đỏ' : 'Đen';
     for (const [type, limit] of Object.entries(limits)) {
       const count = state.board.filter(piece => piece && sideOf(piece) === side && piece.toUpperCase() === type).length;
-      if (type === 'K' ? count !== 1 : count > limit) errors.push(`${name}: ${type === 'K' ? 'phải có đúng 1 Tướng' : `quá số quân ${type} (tối đa ${limit})`}.`);
+      if (type === 'K' ? count !== 1 : count > limit) errors.push(`${name}: ${type === 'K' ? 'phải có đúng 1 Tướng' : `quá số ${names[type]} (tối đa ${limit})`}.`);
     }
     state.board.forEach((piece, index) => {
       if (!piece || sideOf(piece) !== side) return;
@@ -158,6 +166,11 @@ export function validatePosition(state) {
       if (type === 'P' && (ownY < 3 || (ownY < 5 && x % 2 !== 0))) errors.push(`${name}: Tốt ở vị trí không hợp lệ (sau hàng xuất phát hoặc sai cột trước khi qua sông).`);
     });
   }
-  if (state.board.includes('K') && state.board.includes('k') && inCheck(state, opponent(state.turn))) errors.push('Bên không đến lượt đang bị chiếu; thế cờ không hợp lệ.');
+  if (!state.board.includes('K') || !state.board.includes('k')) return [...new Set(errors)];
+  const waiting = opponent(state.turn), general = state.board.indexOf(waiting === 'r' ? 'K' : 'k');
+  if (generalsFacing(state.board)) errors.push('Hai Tướng đang đối mặt trực tiếp (lộ mặt Tướng); thế cờ không hợp lệ.');
+  // Generals are never adjacent, so a General can only "attack" via facing, which is reported above.
+  const attacked = state.board.some((piece, from) => piece && sideOf(piece) === state.turn && piece.toUpperCase() !== 'K' && targets(state.board, from).includes(general));
+  if (attacked) errors.push('Bên không đến lượt đang bị chiếu; thế cờ không hợp lệ.');
   return [...new Set(errors)];
 }
