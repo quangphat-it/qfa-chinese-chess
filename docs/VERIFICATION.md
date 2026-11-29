@@ -65,6 +65,17 @@ Agent engine đối chiếu: `stockfish.js`, `stockfish.wasm`, `stockfish.worker
 - Chưa đo sức chơi; không gán Elo. Gợi ý/PV trên giao diện thuộc giai đoạn 2.
 - Kết quả trên là bằng chứng kỹ thuật, không thay cho nghiệm thu của chủ dự án.
 
+## Triển khai bản riêng tư — 2026-11-29
+
+Chủ dự án triển khai `main` (`ba4b5e8`) lên https://qfa-chinese-chess-training.truong-phat-3797.chatgpt.site/ (yêu cầu đăng nhập; agent nhận 401 nên không tự kiểm tra được). Chủ dự án chạy đoạn kiểm tra trong Console của trình duyệt đã đăng nhập và gửi lại kết quả:
+
+- `crossOriginIsolated: true`; header `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`.
+- Nhãn engine: `Fairy-Stockfish WASM · 0,5 giây / nước`.
+- `engine/bridge.js`, `engine/stockfish.wasm`, `engine/Copying.txt`, `engine/SOURCE.md`, `engine/fairy-stockfish-source-b2e693ef.tar.gz` đều trả 200.
+- Asset `index-BEf3nT3X.js`, `index-C6ZHPp0J.css`: trùng với bản build `main` từ mã nguồn xuống dòng LF (agent đã build lại để đối chiếu). Bản build trên Windows với `core.autocrlf=true` cho hash JS khác (`index-C0uAJ9sU.js`) vì ký tự xuống dòng nằm trong template string. Khác biệt này không ảnh hưởng chức năng, nhưng làm hash không tái lập được giữa các hệ điều hành.
+
+Chưa có bằng chứng trên host thật cho: bot đi nước, Safari/iOS, điện thoại thật.
+
 ## Vòng MVP ban đầu (phiên ChatGPT, 2026-11-29)
 
 - `npm test`: 31 kiểm thử đạt; perft 44 / 1.920 / 79.666; `npm run build` đạt.
