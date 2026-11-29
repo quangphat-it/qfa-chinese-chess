@@ -44,7 +44,9 @@ export function createSoundPanel({ document, sound, onChange, returnFocus }) {
   const onPointer = event => {
     if (!panel.contains(event.target) && !event.target.closest?.('[data-action="sound"]')) close();
   };
-  const onKey = event => { if (event.key === 'Escape') { close(); returnFocus(); } };
+  const onKey = event => {
+    if (event.key === 'Escape') { event.preventDefault(); close(true); }
+  };
   function open(anchor) {
     sync();
     const rect = anchor.getBoundingClientRect();
@@ -55,9 +57,9 @@ export function createSoundPanel({ document, sound, onChange, returnFocus }) {
     document.addEventListener('keydown', onKey);
     toggle.focus({ preventScroll: true });
   }
-  function close() {
+  function close(forceFocus = false) {
     if (panel.hidden) return;
-    const hadFocus = panel.contains(document.activeElement);
+    const hadFocus = forceFocus || panel.contains(document.activeElement);
     panel.hidden = true;
     document.removeEventListener('pointerdown', onPointer, true);
     document.removeEventListener('keydown', onKey);
@@ -75,6 +77,7 @@ export function createHelpDialog({ document, sections, onOpen, onClose }) {
     <dl class="help-list">${sections.map(([title, body]) => `<div><dt>${escape(title)}</dt><dd>${escape(body)}</dd></div>`).join('')}</dl>
     <div class="help-actions"><button value="close">Đóng</button><button class="primary" value="tour">Xem tour giới thiệu</button></div></form>`;
   document.body.appendChild(dialog);
+  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close('close'); });
   dialog.addEventListener('close', () => onClose(dialog.returnValue === 'tour' ? 'tour' : 'close'));
   return {
     open() {
