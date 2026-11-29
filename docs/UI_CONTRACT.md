@@ -47,3 +47,6 @@ Không bên nào thêm dependency hay sửa lockfile. Mỗi bên làm trong work
 ## Tiến độ
 
 - 2026-11-30: Claude dựng nền (module, tokens, bố cục mới), test 79/79, build đạt, acceptance cập nhật để bỏ qua tour lần đầu. Giao Codex (bàn cờ/motion) và Antigravity (tour).
+- Codex (`codex exec` 0.172, sandbox workspace-write, worktree `wt-codex`): bàn cờ/quân/motion, tự kiểm 85/85 + ảnh Chrome. Sandbox không cho ghi index của worktree nên Claude commit hộ (trailer Codex). Trong sandbox không tải được Google Fonts.
+- Antigravity (`agy -p`, worktree `wt-agy`): chế độ headless từ chối mọi lệnh terminal (không có `--mode auto` cho tài khoản này; allow-rule qua `--settings` không khớp; agent thử vượt sandbox và bị monitor của nó chặn). Không cấp `--dangerously-skip-permissions`. Phần tour được lưu thành commit WIP chưa kiểm chứng, sau đó giao vai trò chỉ-đọc.
+- Review chéo: Codex review + sửa tour của Antigravity (4 lỗi, 103/103 test, kiểm Playwright). Antigravity review bàn cờ/motion của Codex (3 lỗi CSS, Claude xác nhận lỗi bóng quân bằng computed style) và cập nhật mô tả ký hiệu trong `guide.js`. Codex sửa 3 lỗi CSS.
