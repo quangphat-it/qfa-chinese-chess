@@ -22,6 +22,7 @@ Tạo bản tĩnh: `npm run build`; xem bản dựng: `npm run preview`. Triển
 - Chọn xếp thế, đặt hoặc xóa quân; chọn riêng bên đến lượt và bên mình cầm. Bắt đầu luyện khi thế hợp lệ.
 - Đi lại để thử phương án khác; trở về thế ban đầu của buổi luyện; xem lịch sử nước đi UCCI.
 - Nhập/xuất FEN để lưu và trao đổi thế.
+- Hiệu ứng đi quân/ăn quân/chiếu, âm thanh tự tổng hợp (bật/tắt, âm lượng), tour giới thiệu lần đầu và nút “Hướng dẫn”. Xem [giao diện, hiệu ứng, âm thanh, tour](docs/UI_DESIGN.md).
 
 Không có nước hợp lệ là thua kể cả không bị chiếu. Trình xếp thế kiểm tra số lượng quân, vị trí Tướng/Sĩ/Tượng/Tốt, lộ mặt Tướng và bên không đến lượt đang bị chiếu. Thế hợp lệ ở đây không đồng nghĩa đã chứng minh toàn bộ lịch sử dẫn đến thế đó là hợp lệ.
 
@@ -35,7 +36,9 @@ MVP chưa phân xử lặp nước, chiếu dai/đuổi dai và các điều ki�
 
 - `src/rules.js`: luật di chuyển, kiểm tra chiếu, sinh nước hợp lệ, FEN, kết quả và kiểm tra thế.
 - `src/engine-client.js`, `src/engine-worker.js`: tìm kiếm trong Worker, hủy tính toán và kiểm soát kết quả cũ.
-- `src/app.js`, `src/style.css`: bàn cờ, luyện tập, lịch sử và xếp thế.
+- `src/app.js`, `src/style.css`: bàn cờ, luyện tập, lịch sử, xếp thế và design tokens.
+- `src/motion.js`, `src/audio.js`, `src/game-events.js`: hiệu ứng và âm thanh theo sự kiện ván đã xác nhận.
+- `src/tour.js`, `src/overlays.js`, `src/overlays.css`, `src/guide.js`: tour, hướng dẫn nhanh, bảng âm thanh. Hợp đồng tích hợp: [UI_CONTRACT.md](docs/UI_CONTRACT.md).
 - `tests/`: kiểm thử chạy bằng Node; CI chạy test rồi build cho push và PR.
 - [Quy trình agent và tiêu chí nghiệm thu](docs/AGENT_WORKFLOW.md).
 
