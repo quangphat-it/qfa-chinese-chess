@@ -38,11 +38,11 @@ export function tourStepProgress(index, { count, isAvailable }) {
 }
 
 // Pure placement math for the spotlight cutout and tour card.
-// Tries bottom, top, right, left in order so the card never covers the explained element when space exists,
-// and always clamps inside the viewport so it never overflows a 360 px screen.
+// Prefer a full-size card, then use the larger vertical gap for a scrollable card.
 export function computeTourPlacement({ targetRect, cardSize, viewport, pad = SPOT_PAD, gap = CARD_GAP, margin = VIEW_MARGIN }) {
   const width = Math.min(cardSize.width, Math.max(0, viewport.width - margin * 2));
-  const height = cardSize.height;
+  const availableHeight = Math.max(0, viewport.height - margin * 2);
+  let height = Math.min(cardSize.height, availableHeight);
   const spot = {
     left: Math.round(targetRect.left - pad),
     top: Math.round(targetRect.top - pad),
@@ -74,10 +74,11 @@ export function computeTourPlacement({ targetRect, cardSize, viewport, pad = SPO
     top = centerY;
     left = spot.left - gap - width;
   } else {
-    placement = 'inset';
-    const spaceAbove = spot.top;
-    const spaceBelow = viewport.height - spotBottom;
-    top = spaceAbove > spaceBelow ? margin : clamp(maxTop, margin, viewport.height - margin);
+    const above = clamp(spot.top - gap - margin, 0, availableHeight);
+    const below = clamp(viewport.height - margin - spotBottom - gap, 0, availableHeight);
+    placement = above > below ? 'top' : 'bottom';
+    height = Math.max(0, Math.floor(Math.max(above, below)));
+    top = placement === 'top' ? spot.top - gap - height : spotBottom + gap;
     left = centerX;
   }
 
@@ -85,9 +86,10 @@ export function computeTourPlacement({ targetRect, cardSize, viewport, pad = SPO
     placement,
     spot,
     card: {
-      top: Math.round(clamp(top, margin, maxTop)),
+      top: Math.round(clamp(top, margin, viewport.height - height - margin)),
       left: Math.round(clamp(left, margin, maxLeft)),
       width: Math.round(width),
+      height,
     },
   };
 }
@@ -98,20 +100,20 @@ export function computeScrollDelta({ targetRect, cardSize, viewport, pad = SPOT_
   const spotBottom = targetRect.bottom + pad;
   const inView = spotTop >= margin && spotBottom <= viewport.height - margin;
   if (inView) {
-    const { placement } = computeTourPlacement({ targetRect, cardSize, viewport, pad, gap, margin });
-    if (placement !== 'inset') return 0;
+    const { card } = computeTourPlacement({ targetRect, cardSize, viewport, pad, gap, margin });
+    if (card.height === cardSize.height) return 0;
   }
   const totalHeight = targetRect.height + pad * 2 + gap + cardSize.height + margin * 2;
   const desiredTop = totalHeight <= viewport.height
     ? Math.max(margin + pad, (viewport.height - (targetRect.height + pad * 2 + gap + cardSize.height)) / 2 + pad)
-    : margin + pad;
+    : Math.min(margin + pad, viewport.height - margin - gap - cardSize.height - targetRect.height - pad);
   const delta = targetRect.top - desiredTop;
   return Math.abs(delta) > 1 ? Math.round(delta) : 0;
 }
 
 export function createTour({ document, steps, storage, onOpen, onClose, fallbackFocus = () => {} }) {
   const window = document.defaultView;
-  let state = { phase: 'closed', index: -1 }, root = null, opener = null, frame = 0;
+  let state = { phase: 'closed', index: -1 }, root = null, opener = null, frame = 0, needsScroll = false;
 
   const isAvailable = index => Boolean(visibleTarget(steps[index]));
   function visibleTarget(step) {
@@ -120,7 +122,9 @@ export function createTour({ document, steps, storage, onOpen, onClose, fallback
     if (!element) return null;
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    if (window.getComputedStyle?.(element)?.visibility === 'hidden') return null;
+    if (element.checkVisibility && !element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return null;
+    const style = window.getComputedStyle?.(element);
+    if (style && (style.visibility !== 'visible' || style.opacity === '0')) return null;
     return element;
   }
 
@@ -139,13 +143,14 @@ export function createTour({ document, steps, storage, onOpen, onClose, fallback
   function dispatch(action) {
     state = tourTransition(state, action, { count: steps.length, isAvailable });
     if (state.phase === 'closed') { finish(state.outcome); return; }
-    show(true);
+    show();
   }
 
   function finish(outcome) {
-    if (storage.get(TOUR_KEY) !== 'completed') storage.set(TOUR_KEY, outcome);
+    storage.set(TOUR_KEY, outcome);
     window.cancelAnimationFrame(frame);
     frame = 0;
+    needsScroll = false;
     window.removeEventListener('resize', onResize);
     window.removeEventListener('scroll', onScroll, true);
     document.removeEventListener('keydown', onKeydown, true);
@@ -163,7 +168,7 @@ export function createTour({ document, steps, storage, onOpen, onClose, fallback
       && !restore.closest?.('dialog:not([open])')
       && typeof restore.focus === 'function';
     if (canRestore) restore.focus({ preventScroll: true });
-    else fallbackFocus();
+    if (!canRestore || document.activeElement !== restore) fallbackFocus();
   }
 
   function build() {
@@ -179,33 +184,37 @@ export function createTour({ document, steps, storage, onOpen, onClose, fallback
     return element;
   }
 
-  function show(moveFocus) {
+  function show() {
     const card = root.querySelector('.tour-card'), welcome = state.phase === 'welcome';
     const step = welcome ? null : steps[state.index];
-    const progress = card.querySelector('.tour-progress');
     root.dataset.phase = state.phase;
-    if (welcome) {
-      progress.hidden = true;
-      progress.textContent = '';
-    } else {
-      const info = tourStepProgress(state.index, { count: steps.length, isAvailable });
-      progress.hidden = false;
-      progress.textContent = `Bước ${info.current}/${info.total}`;
-    }
+    card.querySelector('.tour-progress').hidden = welcome;
     card.querySelector('#tour-title').textContent = welcome ? 'Chào mừng bạn!' : step.title;
     card.querySelector('#tour-body').textContent = welcome
       ? 'Một phút làm quen với bàn cờ, chế độ chơi và các nút luyện tập. Bạn có thể xem lại bất cứ lúc nào bằng nút Hướng dẫn.'
       : step.body;
-    const last = !welcome && tourTransition(state, 'next', { count: steps.length, isAvailable }).phase === 'closed';
-    const first = !welcome && tourTransition(state, 'back', { count: steps.length, isAvailable }).index === state.index;
     card.querySelector('.tour-actions').innerHTML = welcome
       ? '<button type="button" data-tour="skip">Bỏ qua</button><button type="button" class="primary" data-tour="start">Bắt đầu hướng dẫn</button>'
-      : `<button type="button" data-tour="skip" class="tour-skip">Bỏ qua</button>${first ? '' : '<button type="button" data-tour="back">Quay lại</button>'}<button type="button" class="primary" data-tour="next">${last ? 'Hoàn tất' : 'Tiếp'}</button>`;
+      : '<button type="button" data-tour="skip" class="tour-skip">Bỏ qua</button><button type="button" data-tour="back">Quay lại</button><button type="button" class="primary" data-tour="next"></button>';
+    card.querySelector('#tour-body').scrollTop = 0;
     card.classList.remove('entering');
     void card.offsetWidth;
     card.classList.add('entering');
     place(true);
-    if (moveFocus) card.querySelector('.primary')?.focus({ preventScroll: true });
+    card.querySelector('.primary').focus({ preventScroll: true });
+  }
+
+  function updateProgress(card) {
+    const { current, total, isFirst, isLast } = tourStepProgress(state.index, { count: steps.length, isAvailable });
+    const progress = card.querySelector('.tour-progress');
+    const back = card.querySelector('[data-tour="back"]');
+    const next = card.querySelector('[data-tour="next"]');
+    const label = `Bước ${current}/${total}`;
+    if (progress.textContent !== label) progress.textContent = label;
+    const nextLabel = isLast ? 'Hoàn tất' : 'Tiếp';
+    if (next.textContent !== nextLabel) next.textContent = nextLabel;
+    if (isFirst && document.activeElement === back) next.focus({ preventScroll: true });
+    back.hidden = isFirst;
   }
 
   // Scrolls the target into view with room for the card, then positions spotlight and card.
@@ -215,16 +224,30 @@ export function createTour({ document, steps, storage, onOpen, onClose, fallback
     if (state.phase === 'welcome') { card.removeAttribute('style'); spot.removeAttribute('style'); return; }
     const target = visibleTarget(steps[state.index]);
     if (!target) { dispatch('next'); return; }
+    updateProgress(card);
     const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
     const cardWidth = Math.min(CARD_MAX_WIDTH, Math.max(0, viewport.width - VIEW_MARGIN * 2));
     card.style.width = `${cardWidth}px`;
-    const cardSize = { width: cardWidth, height: card.offsetHeight };
+    const body = card.querySelector('#tour-body');
+    const chromeHeight = card.offsetHeight - body.offsetHeight;
+    const cardSize = { width: cardWidth, height: chromeHeight + body.scrollHeight };
+    const minHeight = chromeHeight + Math.min(body.scrollHeight, Math.ceil(parseFloat(window.getComputedStyle(body).lineHeight)));
     let rect = target.getBoundingClientRect();
     if (scroll) {
-      const delta = computeScrollDelta({ targetRect: rect, cardSize, viewport });
+      const roomForCard = viewport.height - rect.height - SPOT_PAD * 2 - CARD_GAP - VIEW_MARGIN * 2;
+      const height = Math.min(cardSize.height, Math.max(minHeight, roomForCard));
+      const delta = computeScrollDelta({ targetRect: rect, cardSize: { width: cardWidth, height }, viewport });
       if (delta !== 0) { window.scrollBy(0, delta); rect = target.getBoundingClientRect(); }
     }
-    const { spot: spotBox, card: cardBox } = computeTourPlacement({ targetRect: rect, cardSize, viewport });
+    let placement = computeTourPlacement({ targetRect: rect, cardSize, viewport });
+    if (placement.card.height < minHeight) {
+      const delta = computeScrollDelta({ targetRect: rect, cardSize: { width: cardWidth, height: minHeight }, viewport });
+      if (delta) {
+        window.scrollBy(0, delta);
+        placement = computeTourPlacement({ targetRect: target.getBoundingClientRect(), cardSize, viewport });
+      }
+    }
+    const { spot: spotBox, card: cardBox } = placement;
     Object.assign(spot.style, {
       transform: `translate(${spotBox.left}px, ${spotBox.top}px)`,
       width: `${spotBox.width}px`,
@@ -234,17 +257,32 @@ export function createTour({ document, steps, storage, onOpen, onClose, fallback
       top: `${cardBox.top}px`,
       left: `${cardBox.left}px`,
       width: `${cardBox.width}px`,
+      maxHeight: `${cardBox.height}px`,
     });
+    if (body.scrollHeight > body.clientHeight) body.tabIndex = 0;
+    else body.removeAttribute('tabindex');
   }
 
-  function onResize() { window.cancelAnimationFrame(frame); frame = window.requestAnimationFrame(() => place(true)); }
-  function onScroll() { window.cancelAnimationFrame(frame); frame = window.requestAnimationFrame(() => place(false)); }
+  function schedulePlacement(scroll) {
+    needsScroll ||= scroll;
+    if (frame) return;
+    frame = window.requestAnimationFrame(() => {
+      frame = 0;
+      const scrollTarget = needsScroll;
+      needsScroll = false;
+      place(scrollTarget);
+    });
+  }
+  function onResize() { schedulePlacement(true); }
+  function onScroll(event) {
+    if (event.target === window || !root.contains(event.target)) schedulePlacement(false);
+  }
 
   function onKeydown(event) {
     if (!root) return;
     if (event.key === 'Escape') { event.preventDefault(); dispatch('skip'); return; }
     if (event.key !== 'Tab') return;
-    const items = [...root.querySelectorAll(FOCUSABLE)];
+    const items = [...root.querySelectorAll(FOCUSABLE)].filter(item => !item.hidden);
     if (!items.length) { event.preventDefault(); root.querySelector('.tour-card')?.focus({ preventScroll: true }); return; }
     const index = items.indexOf(document.activeElement);
     const next = event.shiftKey ? (index <= 0 ? items.length - 1 : index - 1) : (index + 1) % items.length;
@@ -255,7 +293,7 @@ export function createTour({ document, steps, storage, onOpen, onClose, fallback
   return {
     get isOpen() { return state.phase !== 'closed'; },
     // Auto-start only when this browser has neither completed nor skipped the tour.
-    shouldAutoStart: () => !storage.get(TOUR_KEY),
+    shouldAutoStart: () => storage.get(TOUR_KEY) == null,
     welcome: () => open('welcome'),
     start: () => open('start'),
     skip: () => { if (state.phase !== 'closed') dispatch('skip'); },
