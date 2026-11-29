@@ -14,7 +14,7 @@ npm run dev
 
 Kiểm thử trình duyệt thật: xem lệnh trong [hồ sơ kiểm chứng](docs/VERIFICATION.md) (`scripts/browser-acceptance.mjs`).
 
-Tạo bản tĩnh: `npm run build`; xem bản dựng: `npm run preview`. Triển khai thư mục `dist/` lên static host. Các header COOP/COEP có trong `public/_headers` và cấu hình Vite; cần cấu hình tương đương nếu host không đọc `_headers`.
+Tạo bản dựng: `npm run build`; xem bản dựng: `npm run preview`. Các asset tĩnh nằm trong `dist/`; build cũng tạo `dist/server/index.js` bằng `.openai/serve-dist.mjs` để Sites phục vụ chúng qua Worker với COOP/COEP trên mọi phản hồi. Manifest Sites dùng chế độ Worker (không khai báo `static`). Nếu dùng static host khác, các header có trong `public/_headers` và cấu hình Vite; cần cấu hình tương đương nếu host không đọc `_headers`.
 
 ## Luồng sử dụng
 
