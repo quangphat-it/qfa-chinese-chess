@@ -301,3 +301,32 @@ test('bot time budget uses a Vietnamese decimal comma', async () => {
   ui.change('budget', '1500');
   assert.match(ui.app.innerHTML, /1,5 giây \/ nước/);
 });
+
+test('entering setup keeps unsaved invalid FEN text and its error', async () => {
+  const ui = await controller();
+  ui.fenInput.value = 'bad <fen>'; await ui.handleAction('import');
+  await ui.handleAction('edit');
+  assert.equal(ui.snapshot().editing, true);
+  assert.equal(ui.snapshot().fenText, 'bad <fen>');
+  assert.match(ui.snapshot().fenError, /FEN không hợp lệ/);
+  assert.equal(fenValue(ui.app.innerHTML), 'bad &lt;fen&gt;');
+});
+
+const historyRows = html => [...html.matchAll(/<li><span>([^<]*)<\/span><code>([^<]*)<\/code><code>([^<]*)<\/code><\/li>/g)].map(m => m.slice(1));
+
+test('history numbers from the root fullmove and puts a first Black move in the Black column', async () => {
+  const ui = await controller();
+  await practice(ui, rules.INITIAL_FEN.replace(' w - - 0 1', ' b - - 0 7'));
+  reply(ui.calls[0]); await settle();
+  const black = ui.snapshot().moves[0];
+  assert.deepEqual(historyRows(ui.app.innerHTML), [['7.', '…', black]]);
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  assert.deepEqual(historyRows(ui.app.innerHTML), [['7.', '…', black], ['8.', 'a3a4', '—']]);
+});
+
+test('history from a Red-to-move root pairs moves from move 1', async () => {
+  const ui = await controller();
+  ui.chooseSquare(27); ui.chooseSquare(36);
+  reply(ui.calls[0]); await settle();
+  assert.deepEqual(historyRows(ui.app.innerHTML), [['1.', 'a3a4', ui.snapshot().moves[1]]]);
+});
