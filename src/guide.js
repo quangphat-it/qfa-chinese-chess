@@ -15,9 +15,9 @@ export const TOUR_STEPS = [
 ];
 
 export const QUICK_GUIDE = [
-  ['Chơi với máy', 'Chọn bên mình cầm và thời gian máy tính mỗi nước ở “Đấu với máy”, rồi bấm “Ván mới”. Nếu bạn cầm Đen, máy đi trước.'],
+  ['Chơi với máy', 'Chọn bên mình cầm và thời gian máy tính mỗi nước ở “Đấu với máy”. Nếu bạn cầm Đen, máy đi trước; bấm “Ván mới” bất cứ lúc nào để đánh lại từ đầu.'],
   ['Luyện theo thế', 'Chọn “Luyện theo thế”, đặt hoặc xóa quân, chọn bên đi trước và bên bạn cầm, rồi bấm “Bắt đầu luyện thế”. Thế sai luật sẽ được báo lỗi cụ thể.'],
-  ['Đi lại, về thế đầu', '“Đi lại” lùi về lượt gần nhất của bạn. “Về thế đầu” trở lại thế bắt đầu buổi luyện. Có thể bấm cả khi máy đang tính.'],
+  ['Đi lại, về thế đầu', '“Đi lại” lùi về lượt gần nhất của bạn, kể cả khi máy đang tính. “Về thế đầu” trở lại thế bắt đầu buổi luyện, “Lật bàn” đổi góc nhìn.'],
   ['Nhập / xuất FEN', 'Mở mục “Nhập / xuất thế FEN” để sao chép thế hiện tại, hoặc dán FEN rồi bấm “Nạp vào bàn xếp thế”.'],
   ['Âm thanh', 'Nút loa ở góc trên: bật/tắt tiếng, chỉnh âm lượng. Tùy chọn được lưu trên trình duyệt này.'],
   ['Ký hiệu trên bàn cờ', 'Chấm tròn: ô đi được. Vòng quanh quân: ăn được. Khung góc: nước vừa đi. Vòng đỏ quanh Tướng: đang bị chiếu. Tọa độ a–i, 0–9 tính từ phía Đỏ.'],
