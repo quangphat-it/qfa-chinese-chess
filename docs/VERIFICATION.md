@@ -74,7 +74,14 @@ Chủ dự án triển khai `main` (`ba4b5e8`) lên https://qfa-chinese-chess-tr
 - `engine/bridge.js`, `engine/stockfish.wasm`, `engine/Copying.txt`, `engine/SOURCE.md`, `engine/fairy-stockfish-source-b2e693ef.tar.gz` đều trả 200.
 - Asset `index-BEf3nT3X.js`, `index-C6ZHPp0J.css`: trùng với bản build `main` từ mã nguồn xuống dòng LF (agent đã build lại để đối chiếu). Bản build trên Windows với `core.autocrlf=true` cho hash JS khác (`index-C0uAJ9sU.js`) vì ký tự xuống dòng nằm trong template string. Khác biệt này không ảnh hưởng chức năng, nhưng làm hash không tái lập được giữa các hệ điều hành.
 
-Chưa có bằng chứng trên host thật cho: bot đi nước, Safari/iOS, điện thoại thật.
+Sau khi chủ dự án chuyển site sang public, agent kiểm tra trực tiếp:
+
+- Header COOP/COEP có trên trang và mọi tệp `engine/`; `stockfish.wasm`, `stockfish.js`, `stockfish.worker.js`, `bridge.js` và archive nguồn trên host trùng sha256 với `main`.
+- `scripts/browser-acceptance.mjs` trên host thật: Chrome 24/24, Firefox 24/24, WebKit (Playwright, Windows) 24/24, tất cả chạy Fairy-Stockfish WASM. Tải trang 1,3–2,2 s; bot đáp 2,2–2,9 s cho ngân sách 0,5 s (từ máy phát triển ở Việt Nam).
+- WebKit chạy được WASM trên host thật, khác với localhost nơi worker pthread bị COEP chặn; lỗi WebKit ghi ở trên chỉ tái hiện trên localhost. Safari thật trên macOS/iOS vẫn chưa kiểm chứng.
+- Host chèn script và cookie `__cf_bm` của Cloudflare; Firefox ghi lỗi console "cookie bị từ chối". Không ảnh hưởng ứng dụng; script kiểm thử bỏ qua đúng thông báo này.
+
+Chưa có bằng chứng trên điện thoại thật.
 
 ## Vòng MVP ban đầu (phiên ChatGPT, 2026-11-29)
 
