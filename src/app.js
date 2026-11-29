@@ -38,11 +38,11 @@ const locks=new Set();let panelOpen=true,panelBeforeTour=true;
 
 const boardSvg=()=>{
  let lines='';
- for(let y=.5;y<10;y++)lines+=`<line x1=".5" y1="${y}" x2="8.5" y2="${y}"/>`;
+ for(let y=1.5;y<9;y++)lines+=`<line x1=".5" y1="${y}" x2="8.5" y2="${y}"/>`;
  for(let x=1.5;x<8;x++)lines+=`<line x1="${x}" y1=".5" x2="${x}" y2="4.5"/><line x1="${x}" y1="5.5" x2="${x}" y2="9.5"/>`;
  lines+='<path d="M3.5 .5 5.5 2.5 M5.5 .5 3.5 2.5 M3.5 7.5 5.5 9.5 M5.5 7.5 3.5 9.5"/>';
  for(const [x,y] of [[1,2],[7,2],[1,7],[7,7],[0,3],[2,3],[4,3],[6,3],[8,3],[0,6],[2,6],[4,6],[6,6],[8,6]])for(const dx of [-1,1])if(x+dx>=0&&x+dx<9)for(const dy of [-1,1])lines+=`<path class="star" d="M${x+.5+dx*.09} ${y+.5+dy*.24} V${y+.5+dy*.09} H${x+.5+dx*.24}"/>`;
- return `<svg class="board-svg" viewBox="0 0 9 10" aria-hidden="true"><rect class="edge" x=".5" y=".5" width="8" height="9"/><rect class="outer" x=".36" y=".36" width="8.28" height="9.28"/>${lines}<text class="river-text" x="2.5" y="5.13">楚 河</text><text class="river-text" x="6.5" y="5.13">漢 界</text></svg>`;
+ return `<svg class="board-svg" viewBox="0 0 9 10" aria-hidden="true"><rect class="edge" x=".5" y=".5" width="8" height="9"/>${lines}<text class="river-text" x="2.5" y="5.13">楚 河</text><text class="river-text" x="6.5" y="5.13">漢 界</text></svg>`;
 };
 
 function cancelSearch(){requestId++;thinking=false;engine.stop();}
@@ -87,13 +87,13 @@ function resultBanner(){
 }
 function playerLine(side,isBot){
  const turn=!editing&&!finished&&state.turn===side,busy=isBot&&thinking;
- const chip=turn?`<span class="turn-chip${busy?' is-thinking':''}">${isBot?(busy?'Đang tính<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>':locks.size?'Tạm dừng':'Đến lượt'):'Đến lượt bạn'}</span>`:'';
+ const chip=turn?`<span class="turn-chip${busy?' is-thinking':''}">${isBot?(busy?'Đang tính…':locks.size?'Tạm dừng':'Đến lượt'):'Đến lượt bạn'}</span>`:'';
  const detail=isBot?`${escape(engine.label||'Engine cờ tướng')} · ${String(timeMs/1000).replace('.',',')} giây / nước`:editing?'Chế độ xếp thế':'Chọn quân, rồi chọn điểm đến';
- return `<div class="player-line${turn?' is-turn':''}${busy?' is-busy':''}"><span class="avatar ${side==='r'?'red':'black'}" aria-hidden="true">${names[side==='r'?'K':'k']}</span><div class="player-copy">${isBot?'Máy':'Bạn'} · ${sideName(side)}<small>${detail}</small></div>${chip}</div>`;
+ return `<div class="player-line${turn?' is-turn':''}${busy?' is-busy':''}"><span class="avatar ${side==='r'?'red':'black'}" aria-hidden="true">${names[side==='r'?'K':'k']}</span><strong>${isBot?'Máy':'Bạn'} · ${sideName(side)}</strong><small>${detail}</small>${chip}</div>`;
 }
 function boardActions(){
  const flip=`<button class="tool" data-action="flip" title="Đổi góc nhìn bàn cờ">${icons.flip}<span>Lật bàn</span></button>`;
- if(editing)return `<div class="board-actions" data-tour="actions">${flip}</div>`;
+ if(editing)return `<div class="board-actions is-editing" data-tour="actions">${flip}</div>`;
  return `<div class="board-actions" data-tour="actions"><button class="tool" data-action="undo" ${history.length?'':'disabled'}>${icons.undo}<span>Đi lại</span></button><button class="tool" data-action="reset" ${history.length?'':'disabled'}>${icons.reset}<span>Về thế đầu</span></button><button class="tool" data-action="new">${icons.next}<span>Ván mới</span></button>${flip}</div>`;
 }
 function controlPanel(){
