@@ -7,7 +7,7 @@ import { describeMove, kingSquare, soundFor } from './game-events.js';
 import { createSound } from './audio.js';
 import { createMotion, slideDuration } from './motion.js';
 import { createTour } from './tour.js';
-import { createSoundPanel, createHelpDialog } from './overlays.js';
+import { createSoundPanel, createHelpDialog, createFenDialog } from './overlays.js';
 import { TOUR_STEPS, QUICK_GUIDE, FEN_PROMPTS } from './guide.js';
 
 const names={K:'帥',A:'仕',B:'相',N:'傌',R:'俥',C:'炮',P:'兵',k:'將',a:'士',b:'象',n:'馬',r:'車',c:'砲',p:'卒'};
@@ -32,7 +32,7 @@ const icons={
 };
 const engine=new EngineClient(),base=import.meta.env?.BASE_URL||'/';
 const storage=createStorage(),sound=createSound({storage}),motion=createMotion();
-let initialFen=INITIAL_FEN,state=parseFen(initialFen),history=[],player='r',timeMs=500,selected=null,editing=false,editorPiece='R',editorTurn='r',draft=null,flipped=false,requestId=0,thinking=false,error='',errorDetail='',notice='',finished=null,fenError='',fenText=null,fenOpen=false;
+let initialFen=INITIAL_FEN,state=parseFen(initialFen),history=[],player='r',timeMs=500,selected=null,editing=false,editorPiece='R',editorTurn='r',draft=null,flipped=false,requestId=0,thinking=false,error='',errorDetail='',notice='',finished=null,fenError='',fenText=null,fenCopyMessage='';
 // Tour and help dialog lock the board and pause the bot; panelOpen is the mobile settings drawer.
 const locks=new Set();let panelOpen=true,panelBeforeTour=true;
 let fenPromptKind='position',fenPromptMessage='';
@@ -63,13 +63,13 @@ function message(){
 }
 // render() replaces #app, so keyboard focus (and the FEN caret) is carried over to the rebuilt control.
 function captureFocus(){
- const el=document.activeElement;if(!el||!document.querySelector('#app').contains(el))return null;
+ const el=document.activeElement;if(!el||!document.querySelector('#app').contains(el)&&!fenDialog.contains(el))return null;
  const key=['square','action','piece','side'].find(k=>el.dataset?.[k]!==undefined),selector=key?`[data-${key}="${el.dataset[key]}"]`:el.id?'#'+el.id:null;
  return selector&&{selector,range:['fen','fen-prompt'].includes(el.id)?[el.selectionStart,el.selectionEnd,el.scrollTop]:null};
 }
 function restoreFocus(saved){
  if(!saved)return;const el=[saved.selector,`[data-action="${editing?'edit':'play'}"]`].map(s=>document.querySelector(s)).find(e=>e&&!e.disabled);if(!el)return;
- el.focus({preventScroll:true});if(saved.range&&el.id==='fen')[el.selectionStart,el.selectionEnd,el.scrollTop]=saved.range;
+ el.focus({preventScroll:true});if(saved.range&&['fen','fen-prompt'].includes(el.id))[el.selectionStart,el.selectionEnd,el.scrollTop]=saved.range;
 }
 function squaresHtml(){
  const s=position(),legal=!editing&&selected!==null?legalMoves(state).filter(m=>indexOf(m.slice(0,2))===selected):[];
@@ -98,16 +98,18 @@ function boardActions(){
  if(editing)return `<div class="board-actions is-editing" data-tour="actions">${flip}</div>`;
  return `<div class="board-actions" data-tour="actions"><button class="tool" data-action="undo" ${history.length?'':'disabled'}>${icons.undo}<span>Đi lại</span></button><button class="tool" data-action="reset" ${history.length?'':'disabled'}>${icons.reset}<span>Về thế đầu</span></button><button class="tool" data-action="new">${icons.next}<span>Ván mới</span></button>${flip}</div>`;
 }
+function fenDialogContent(){
+ return `<p class="hint">Sao chép thế hiện tại để lưu lại, hoặc dán FEN có sẵn để luyện tiếp.</p><label for="fen">Chuỗi FEN</label><textarea id="fen" spellcheck="false">${escape(fenText ?? toFen(position()))}</textarea>${fenError?`<p class="hint field-error" role="alert">${escape(fenError)}</p>`:''}<div class="fen-actions"><button class="primary" data-action="import">Nạp vào bàn xếp thế</button><button data-action="copy">Sao chép FEN</button></div><p class="hint" role="status">${escape(fenCopyMessage)}</p>${fenPromptPanel()}`;
+}
 function fenPromptPanel(){
  return `<section class="fen-prompt-panel" aria-labelledby="fen-prompt-heading"><h2 id="fen-prompt-heading">Nhờ GPT soạn bài luyện</h2><p class="hint">Chọn mẫu, sửa phần trong ngoặc vuông rồi sao chép sang GPT. Khi có kết quả, dán riêng dòng FEN vào ô phía trên, nạp vào bàn và bấm “Bắt đầu luyện thế”.</p><label for="fen-prompt-kind">Bạn muốn luyện thế nào?</label><select id="fen-prompt-kind">${Object.entries(FEN_PROMPTS).map(([key,prompt])=>`<option value="${key}" ${fenPromptKind===key?'selected':''}>${prompt.label}</option>`).join('')}</select><label for="fen-prompt">Prompt gửi GPT · có thể chỉnh sửa</label><textarea id="fen-prompt" rows="8" spellcheck="false" aria-describedby="fen-prompt-note">${escape(fenPromptDrafts[fenPromptKind])}</textarea><button data-action="copy-fen-prompt">Sao chép prompt</button><p class="hint" id="fen-prompt-note">GPT có thể tạo thế sai luật hoặc lời giải chưa chính xác. Ứng dụng kiểm tra thế khi bắt đầu luyện; bạn có thể gửi thông báo lỗi lại cho GPT để sửa.</p><p class="hint" id="fen-prompt-status" role="status">${escape(fenPromptMessage)}</p></section>`;
 }
 function controlPanel(){
  const playerControl=`<label>Bạn cầm bên nào<div class="side-options"><button data-side="r" class="${player==='r'?'active':''}" aria-pressed="${player==='r'}"><span class="side-dot red" aria-hidden="true"></span>Đỏ</button><button data-side="b" class="${player==='b'?'active':''}" aria-pressed="${player==='b'}"><span class="side-dot black" aria-hidden="true"></span>Đen</button></div></label>`;
- const s=position();
  const body=editing
   ?`<div class="palette" aria-label="Chọn quân cần đặt">${Object.keys(names).map(p=>`<button data-piece="${p}" class="${editorPiece===p?'active':''}" aria-label="Đặt ${pieceNames[p]}" aria-pressed="${editorPiece===p}">${pieceHtml(p)}</button>`).join('')}</div><div class="editor-tools"><button data-action="erase" class="${editorPiece===null?'active':''}" aria-pressed="${editorPiece===null}">Xóa quân</button><button data-action="clear">Xóa bàn</button><button data-action="standard">Thế khai cuộc</button></div><div class="field-stack"><label>Bên đến lượt đi trước<select id="turn"><option value="r" ${editorTurn==='r'?'selected':''}>Đỏ</option><option value="b" ${editorTurn==='b'?'selected':''}>Đen</option></select></label>${playerControl}</div><div class="controls"><button class="primary" data-action="start-practice">Bắt đầu luyện thế</button><button class="subtle" data-action="cancel-edit">Quay lại ván đang chơi</button></div>`
   :`<div class="field-stack" data-tour="setup">${playerControl}<label>Thời gian máy tính mỗi nước<select id="budget">${[[200,'Nhanh · 0,2 giây'],[500,'Vừa · 0,5 giây'],[1500,'Sâu hơn · 1,5 giây'],[3000,'Chậm · 3 giây']].map(([v,t])=>`<option value="${v}" ${timeMs===v?'selected':''}>${t}</option>`).join('')}</select></label></div><p class="hint">Sức chơi phụ thuộc thiết bị và thời gian tính. Không quy đổi Elo, không cam kết trình độ.</p>`;
- return `<section class="panel control-panel${panelOpen?'':' is-collapsed'}"><div class="panel-title"><h1>${editing?'Dựng một thế cờ':initialFen===INITIAL_FEN?'Ván cờ của bạn':'Luyện theo thế'}</h1><button class="icon-button panel-toggle" data-action="toggle-panel" aria-expanded="${panelOpen}" aria-controls="control-body" aria-label="${panelOpen?'Thu gọn thiết lập':'Mở thiết lập'}">${icons.chevron}</button></div><div class="panel-body" id="control-body"><div class="tabs" data-tour="modes" aria-label="Chế độ"><button data-action="play" class="${!editing?'active':''}" aria-pressed="${!editing}">Đấu với máy</button><button data-action="edit" class="${editing?'active':''}" aria-pressed="${editing}">Luyện theo thế</button></div>${body}<details class="fen-box" data-tour="fen" ${fenOpen?'open':''}><summary id="fen-toggle">Nhập / xuất thế FEN</summary><textarea id="fen" aria-label="Chuỗi FEN" spellcheck="false">${escape(fenText ?? toFen(s))}</textarea>${fenError?`<p class="hint field-error" role="alert">${escape(fenError)}</p>`:''}<div class="fen-actions"><button data-action="import">Nạp vào bàn xếp thế</button><button data-action="copy">Sao chép</button></div>${fenPromptPanel()}</details></div></section>`;
+ return `<section class="panel control-panel${panelOpen?'':' is-collapsed'}"><div class="panel-title"><h1>${editing?'Dựng một thế cờ':initialFen===INITIAL_FEN?'Ván cờ của bạn':'Luyện theo thế'}</h1><button class="icon-button panel-toggle" data-action="toggle-panel" aria-expanded="${panelOpen}" aria-controls="control-body" aria-label="${panelOpen?'Thu gọn thiết lập':'Mở thiết lập'}">${icons.chevron}</button></div><div class="panel-body" id="control-body"><div class="tabs" data-tour="modes" aria-label="Chế độ"><button data-action="play" class="${!editing?'active':''}" aria-pressed="${!editing}">Đấu với máy</button><button data-action="edit" class="${editing?'active':''}" aria-pressed="${editing}">Luyện theo thế</button></div>${body}<div class="fen-box" data-tour="fen"><button class="fen-launch" id="fen-toggle" data-action="fen" aria-haspopup="dialog" aria-controls="fen-dialog">Nhập / xuất thế FEN${icons.chevron}</button></div></div></section>`;
 }
 function historyPanel(){
  const root=parseFen(initialFen),moves=[...(root.turn==='b'?[{move:'…'}]:[]),...history],rows=[];for(let i=0;i<moves.length;i+=2)rows.push(`<li><span>${root.fullmove+i/2}.</span><code>${escape(moves[i].move)}</code><code>${escape(moves[i+1]?.move||'—')}</code></li>`);
@@ -116,6 +118,7 @@ function historyPanel(){
 function render(){
  const focus=captureFocus(),muted=sound.settings.muted||sound.settings.volume===0;
  document.querySelector('#app').innerHTML=`<div class="app-shell"${locks.size?' inert':''}><header class="topbar"><div class="brand"><div class="brand-mark" aria-hidden="true">棋</div><div class="brand-name">QFA Chess<span>Không gian luyện cờ tướng</span></div></div><div class="top-actions" data-tour="sound"><button class="ghost" data-action="help">${icons.help}<span>Hướng dẫn</span></button><button class="icon-button" data-action="sound" aria-haspopup="dialog" aria-label="Âm thanh: ${muted?'đang tắt':'đang bật'}" title="Âm thanh">${muted?icons.muted:icons.sound}</button></div></header><main class="workspace"><section class="board-section" aria-label="Bàn cờ">${playerLine(opposite(player),true)}<div class="board-frame" data-tour="board"><div class="board-inner${thinking?' is-waiting':''}">${boardSvg()}<div class="squares" role="group" aria-label="Các giao điểm bàn cờ">${squaresHtml()}</div><div class="file-labels" aria-hidden="true">${Array.from({length:9},(_,i)=>`<span>${String.fromCharCode(97+(flipped?8-i:i))}</span>`).join('')}</div><div class="rank-labels" aria-hidden="true">${Array.from({length:10},(_,i)=>`<span>${flipped?i:9-i}</span>`).join('')}</div>${resultBanner()}</div></div>${playerLine(player,false)}${message()}${boardActions()}<p class="board-caption">${editing?'Tọa độ cố định: a–i từ trái sang phải phía Đỏ, hàng 0–9 từ Đỏ lên Đen.':'Không còn nước hợp lệ là thua, kể cả khi không bị chiếu. Đi lại bất cứ lúc nào để thử cách chơi khác.'}</p></section><aside class="sidebar">${controlPanel()}${historyPanel()}</aside></main><footer class="footer"><span>QFA · Cờ tướng luyện tập</span><span>Không dùng LLM · <a href="${base}engine/Copying.txt" target="_blank" rel="noopener">Giấy phép engine GPL</a> · <a href="${base}engine/SOURCE.md" target="_blank" rel="noopener">Mã nguồn engine</a></span></footer></div>`;
+ fenDialog.update(fenDialogContent());
  const list=document.querySelector('.history');if(list)list.scrollTop=list.scrollHeight;
  motion.apply(document.querySelector('#app'));
  restoreFocus(focus);
@@ -176,11 +179,12 @@ async function handleAction(action){
   if(errors.length){error=errors.join(' ');errorDetail='';render();break;}start(toFen(draft));break;
  }
  case 'retry':error='';render();void requestBot();break;
+ case 'fen':soundPanel.close();render();fenDialog.open();break;
  case 'import':{
-  const raw=document.querySelector('#fen').value,fen=raw.trim();try{const imported=parseFen(fen);fenError='';fenText=null;cancelSearch();resetFeedback();draft=imported;editorTurn=imported.turn;editing=true;selected=null;error='';notice='Đã nạp FEN. Kiểm tra thế rồi bấm Bắt đầu luyện thế.';}catch(e){fenError='FEN không hợp lệ: '+e.message;fenText=raw;fenOpen=true;}render();break;
+  const raw=document.querySelector('#fen').value,fen=raw.trim();try{const imported=parseFen(fen);fenError='';fenText=null;cancelSearch();resetFeedback();draft=imported;editorTurn=imported.turn;editing=true;selected=null;error='';notice='Đã nạp FEN. Kiểm tra thế rồi bấm Bắt đầu luyện thế.';}catch(e){fenError='FEN không hợp lệ: '+e.message;fenText=raw;}render();if(fenError)fenDialog.open();else fenDialog.close();break;
  }
  case 'copy':{
-  const text=document.querySelector('#fen');try{await navigator.clipboard.writeText(text.value);notice='Đã sao chép FEN.';render();}catch{text.focus();text.select();}break;
+  const text=document.querySelector('#fen');try{await navigator.clipboard.writeText(text.value);fenCopyMessage='Đã sao chép FEN.';render();}catch{const field=document.querySelector('#fen');field.focus();field.select();}break;
  }
  case 'copy-fen-prompt':{
   const text=fenPromptDrafts[fenPromptKind];
@@ -202,6 +206,7 @@ const help=createHelpDialog({document,sections:QUICK_GUIDE,onOpen:()=>lock('help
  // Starting the tour from the dialog keeps the board locked across the hand-over, so the bot never restarts in between.
  onClose(reason){if(reason==='tour')tour.start();unlock('help');if(reason!=='tour')focusHelp();},
 });
+const fenDialog=createFenDialog({document,onAction:action=>void handleAction(action),onInput:handleFieldInput,onChange:handleFieldChange,onClose:()=>document.querySelector('#fen-toggle')?.focus({preventScroll:true})});
 const soundPanel=createSoundPanel({document,sound,onChange:render,returnFocus:()=>document.querySelector('[data-action="sound"]')?.focus({preventScroll:true})});
 document.querySelector('#app').addEventListener('click',e=>{
  const cell=e.target.closest('[data-square]');if(cell){chooseSquare(Number(cell.dataset.square));return;}
@@ -209,9 +214,10 @@ document.querySelector('#app').addEventListener('click',e=>{
  const side=e.target.closest('[data-side]');if(side){cancelSearch();resetFeedback();player=side.dataset.side;selected=null;error='';render();if(!editing)void requestBot();return;}
  const button=e.target.closest('[data-action]');if(button&&!button.disabled)void handleAction(button.dataset.action);
 });
-document.querySelector('#app').addEventListener('change',e=>{if(e.target.id==='fen-prompt-kind'&&Object.hasOwn(FEN_PROMPTS,e.target.value)){fenPromptKind=e.target.value;fenPromptMessage='';render();}if(e.target.id==='turn'){editorTurn=e.target.value;draft.turn=editorTurn;error='';render();}if(e.target.id==='budget'){timeMs=Number(e.target.value);if(thinking){cancelSearch();render();void requestBot();}else render();}});
-document.querySelector('#app').addEventListener('input',e=>{if(e.target.id==='fen')fenText=e.target.value;if(e.target.id==='fen-prompt'){fenPromptDrafts[fenPromptKind]=e.target.value;fenPromptMessage='';document.querySelector('#fen-prompt-status').textContent='';}});
-document.querySelector('#app').addEventListener('toggle',e=>{if(e.target.classList?.contains('fen-box'))fenOpen=e.target.open;},true);
+function handleFieldChange(e){if(e.target.id==='fen-prompt-kind'&&Object.hasOwn(FEN_PROMPTS,e.target.value)){fenPromptKind=e.target.value;fenPromptMessage='';render();}if(e.target.id==='turn'){editorTurn=e.target.value;draft.turn=editorTurn;error='';render();}if(e.target.id==='budget'){timeMs=Number(e.target.value);if(thinking){cancelSearch();render();void requestBot();}else render();}}
+function handleFieldInput(e){if(e.target.id==='fen'){fenText=e.target.value;fenCopyMessage='';}if(e.target.id==='fen-prompt'){fenPromptDrafts[fenPromptKind]=e.target.value;fenPromptMessage='';document.querySelector('#fen-prompt-status').textContent='';}}
+document.querySelector('#app').addEventListener('change',handleFieldChange);
+document.querySelector('#app').addEventListener('input',handleFieldInput);
 // Browsers only start audio after a gesture; the first press anywhere unlocks it.
 for(const type of ['pointerdown','keydown'])document.addEventListener(type,()=>sound.unlock(),{capture:true,passive:true});
 // Effects measure the board in pixels; a real width change (not a mobile URL bar showing) cancels them.

@@ -7,7 +7,7 @@ export const TOUR_STEPS = [
   { target: '[data-tour="board"]', title: 'Chọn quân, rồi chọn điểm đến',
     body: 'Bấm một quân của bạn để hiện khung vuông bo góc: chấm tròn là ô đi được, vòng đỏ nét đứt là quân ăn được. Nước vừa đi hiện hình thoi nhỏ ở ô đi và khung góc ở ô đến; bị chiếu có khung thoi đỏ quanh Tướng kèm dòng thông báo.' },
   { target: '[data-tour="fen"]', title: 'Xếp thế và lưu thế',
-    body: 'Ở “Luyện theo thế”, chọn quân trên bảng rồi bấm giao điểm để đặt. Mở mục FEN để sao chép thế hiện tại hoặc dán một thế có sẵn.' },
+    body: 'Ở “Luyện theo thế”, chọn quân trên bảng rồi bấm giao điểm để đặt. Bấm “Nhập / xuất thế FEN” để mở hộp thoại, sao chép thế hiện tại hoặc dán một thế có sẵn.' },
   { target: '[data-tour="actions"]', title: 'Đi lại và về thế đầu',
     body: '“Đi lại” lùi về lượt gần nhất của bạn để thử phương án khác. “Về thế đầu” trở lại thế bắt đầu buổi luyện, “Ván mới” về khai cuộc.' },
   { target: '[data-tour="sound"]', title: 'Âm thanh và hướng dẫn',

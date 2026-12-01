@@ -46,7 +46,7 @@ async function playAnyMove(page, side) {
 }
 async function loadPractice(page, fen, { player, turn }) {
   await page.click('[data-action="edit"]');
-  await page.$eval('details.fen-box', d => { d.open = true; });
+  await page.click('#fen-toggle');
   await page.fill('#fen', fen);
   await page.click('[data-action="import"]');
   if (turn) await page.selectOption('#turn', turn);
@@ -129,7 +129,7 @@ try {
     const page = await openPage();
     await setBudget(page, 1500);
     await page.click(`[data-square="${idx('h2')}"]`); await page.click(`[data-square="${idx('e2')}"]`);
-    await page.$eval('details.fen-box', d => { d.open = true; });
+    await page.click('#fen-toggle');
     await page.fill('#fen', 'not a fen');
     await page.click('[data-action="import"]');
     const kept = await page.inputValue('#fen');
@@ -138,19 +138,21 @@ try {
     const keptAfterBot = await page.inputValue('#fen');
     record('invalid FEN keeps input and bot', kept === 'not a fen' && stillThinking && keptAfterBot === 'not a fen', `kept="${kept}" thinking=${stillThinking} afterBot="${keptAfterBot}"`);
 
+    await page.keyboard.press('Escape');
     await page.click('[data-action="new"]');
     await page.click(`[data-square="${idx('h2')}"]`); await page.click(`[data-square="${idx('e2')}"]`);
-    await page.$eval('details.fen-box', d => { d.open = true; });
+    await page.click('#fen-toggle');
     await page.fill('#fen', 'draft typed while bot thinks');
     await waitMoves(page, 2);
     const draft = await page.inputValue('#fen').catch(() => null);
-    const open = await page.$eval('details.fen-box', d => d.open);
+    const open = await page.$eval('.fen-dialog', d => d.open);
     record('unsaved FEN typing survives bot move', draft === 'draft typed while bot thinks' && open, `value="${draft}" open=${open}`);
 
+    await page.keyboard.press('Escape');
     await page.click('[data-action="new"]');
     await setBudget(page, 3000);
     await page.click(`[data-square="${idx('h2')}"]`); await page.click(`[data-square="${idx('e2')}"]`);
-    await page.$eval('details.fen-box', d => { d.open = true; });
+    await page.click('#fen-toggle');
     await page.fill('#fen', '3k5/9/7R1/9/9/9/9/9/9/4K4 w - - 0 1');
     await page.click('[data-action="import"]');
     await sleep(expectWasm ? 6000 : 4000);

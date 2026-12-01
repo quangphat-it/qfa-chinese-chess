@@ -1,5 +1,12 @@
 # Kiểm chứng bản MVP
 
+## Hộp thoại nhập/xuất FEN — 2026-12-01 (Asia/Saigon)
+
+- Thay mục xổ xuống bằng native dialog giữa màn hình. Giữ nhập/xuất, hai prompt GPT, báo lỗi và bản nháp. Khi nạp hợp lệ, đóng dialog và hiện bàn xếp thế.
+- Kiểm thử local: 106 test Node đạt, build đạt. Acceptance Chrome 30/30 đã hoàn tất trước lần Orca khởi động lại; log `../handoff/fen-dialog-acceptance.log` được kiểm tra khi tiếp tục.
+- Chrome desktop 1440×900 và mobile 360×812: modal căn giữa, không tràn màn hình; Escape/nút đóng/nền ngoài, trả focus, Tab/Shift+Tab, giữ bản nháp và con trỏ khi bot render, đổi/sao chép prompt, sao chép FEN, lỗi FEN và nạp thành công đều đạt. Script `../e2e-tools/fen-dialog-check.mjs`; ảnh `../e2e-tools/shots/fen-dialog/` đã xem.
+- Bot tiếp tục tính trong lúc xem FEN như trước; modal ngăn thao tác bàn cờ bằng native inert. Chưa kiểm chứng Safari/Firefox hay thiết bị thật trong vòng thay đổi này.
+
 ## Triển khai UI và prompt FEN — 2026-11-30 (Asia/Saigon)
 
 - Chủ dự án đã merge PR #3; GitHub `main` = `9813cb0af4de8a0efbfe84a73a33e631f26de008`.
