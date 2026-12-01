@@ -32,6 +32,19 @@ input[type="range"]:disabled { opacity: .4; }
 .help-list dd { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--color-text-muted); }
 .help-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 
+.fen-dialog {
+  width: min(760px, calc(100vw - var(--space-6))); max-height: min(760px, calc(100dvh - var(--space-6))); padding: 0; overflow: hidden;
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-lg); background: var(--color-surface-raised); color: var(--color-text); box-shadow: var(--shadow-overlay);
+}
+.fen-dialog[open] { display: flex; flex-direction: column; }
+.fen-dialog::backdrop { background: color-mix(in srgb, var(--color-bg) 74%, transparent); }
+.fen-dialog-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--color-border); }
+.fen-dialog-head h2 { font-size: var(--text-lg); }
+.fen-dialog-body { overflow-y: auto; overscroll-behavior: contain; padding: var(--space-5); }
+.fen-dialog-body > .hint:first-child { margin-top: 0; margin-bottom: var(--space-3); }
+.fen-launch { width: 100%; justify-content: space-between; text-align: left; }
+.fen-launch .icon { transform: rotate(-90deg); }
+
 .tour { --scrim: color-mix(in srgb, var(--color-bg) 74%, transparent); position: fixed; inset: 0; z-index: 100; }
 .tour-backdrop { position: absolute; inset: 0; }
 .tour[data-phase="welcome"] .tour-backdrop { background: var(--scrim); animation: fade-in var(--duration-fast) var(--ease-out); }

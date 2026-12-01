@@ -89,3 +89,47 @@ export function createHelpDialog({ document, sections, onOpen, onClose }) {
     get isOpen() { return dialog.open; },
   };
 }
+
+export function createFenDialog({ document, onAction, onInput, onChange, onClose }) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'fen-dialog';
+  dialog.id = 'fen-dialog';
+  dialog.setAttribute('aria-labelledby', 'fen-title');
+  dialog.innerHTML = `<div class="fen-dialog-head"><h2 id="fen-title">Nhập / xuất thế FEN</h2><button class="icon-button" data-action="close-fen" aria-label="Đóng hộp thoại FEN"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="fen-dialog-body"></div>`;
+  const body = dialog.querySelector('.fen-dialog-body');
+  document.body.appendChild(dialog);
+  let content = '';
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) {
+      const rect = dialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+      return;
+    }
+    const action = event.target.closest('[data-action]')?.dataset.action;
+    if (action === 'close-fen') dialog.close();
+    else if (action) onAction(action);
+  });
+  dialog.addEventListener('input', onInput);
+  dialog.addEventListener('change', onChange);
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const controls = [...dialog.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')]
+      .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  });
+  dialog.addEventListener('close', onClose);
+  return {
+    update(html) {
+      if (content === html) return;
+      const scroll = body.scrollTop;
+      body.innerHTML = content = html;
+      body.scrollTop = scroll;
+    },
+    open() { if (!dialog.open) dialog.showModal(); },
+    close() { if (dialog.open) dialog.close(); },
+    contains: element => dialog.contains(element),
+    get isOpen() { return dialog.open; },
+  };
+}

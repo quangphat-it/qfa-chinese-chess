@@ -28,6 +28,7 @@ Nhánh tích hợp: `feat/ui-motion-audio-tour` (nền `7c25686`). Claude điề
 - DOM overlay nằm ngoài `#app`. Mục tiêu tìm lại theo selector mỗi lần định vị: `[data-tour="modes|setup|board|fen|actions|sound"]` (app.js phải giữ các thuộc tính này).
 - `onOpen` → `lock('tour')`: hủy tìm kiếm (tăng `requestId`, bỏ kết quả cũ), `#app` được đặt `inert`, mở bảng thiết lập (mobile) và nhớ trạng thái cũ. `onClose` → khôi phục bảng, `unlock('tour')` → `render()` rồi `requestBot()` đúng một lần nếu đến lượt máy và ván chưa kết thúc.
 - Hộp thoại hướng dẫn dùng `lock('help')`; chuyển sang tour giữ khóa liên tục nên bot không khởi động giữa chừng.
+- Hộp thoại FEN dùng native `dialog.showModal()` bên ngoài `#app`, giữ nội dung cuộn và vùng nhập qua render. Chỉ xem/sao chép FEN không hủy tìm kiếm của bot; bản nháp và con trỏ được giữ khi bot trả nước. Nạp FEN thành công vẫn hủy tìm kiếm theo controller, chuyển sang xếp thế và đóng hộp thoại. Đóng/Escape/bấm nền ngoài trả focus về `#fen-toggle`.
 - Lưu `qfa.tour:v1` = `completed` | `skipped`; chỉ tự hiện lời chào khi chưa có giá trị (bao gồm bộ nhớ phiên khi localStorage bị chặn).
 
 ## Design tokens
